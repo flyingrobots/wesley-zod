@@ -1,5 +1,6 @@
 scalar Payload
 scalar eval
+scalar globalThis
 
 interface Item {
   label: String!

@@ -16,6 +16,7 @@ oxc_codegen = { version = "=0.161.0", default-features = false }
 oxc_span = "=0.161.0"
 thiserror = "2"
 oxc_str = "=0.161.0"
+oxc_syntax = "=0.161.0"
 
 [dev-dependencies]
 wesley-core = "=0.4.0-alpha.2"

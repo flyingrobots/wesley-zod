@@ -51,6 +51,13 @@ pub fn emit_zod(ir: &WesleyIR, types_module: &str) -> Result<String, EmitError> 
         return Ok(String::new());
     }
     body.extend(syntax.imports(types_module));
+    if schema
+        .types
+        .values()
+        .any(|definition| is_object(definition.kind))
+    {
+        body.push(syntax.own_fields());
+    }
     let mut emitted = BTreeSet::new();
     for kind in [0, 1, 2] {
         for (name, definition) in &schema.types {
@@ -63,7 +70,15 @@ pub fn emit_zod(ir: &WesleyIR, types_module: &str) -> Result<String, EmitError> 
                 continue;
             }
             let expression = schema.expression(&syntax, definition, &emitted)?;
-            body.push(syntax.schema(&schema_name(name), expression));
+            let binding = schema_name(name);
+            let value = if is_object(definition.kind) {
+                let raw = raw_schema_name(name);
+                body.push(syntax.constant(&raw, expression));
+                syntax.own_object(syntax.identifier(&raw))
+            } else {
+                expression
+            };
+            body.push(syntax.schema(&binding, value));
             emitted.insert(*name);
         }
     }
@@ -115,7 +130,7 @@ impl<'ir> Schema<'ir> {
         emitted: &BTreeSet<&str>,
     ) -> Result<Expression<'a>, EmitError> {
         match definition.kind {
-            TypeKind::Scalar => Ok(syntax.zod("unknown", [])),
+            TypeKind::Scalar => Ok(syntax.custom_scalar()),
             TypeKind::Enum => {
                 let values = &definition.enum_values;
                 if values.is_empty() || values.iter().collect::<BTreeSet<_>>().len() != values.len()
@@ -252,7 +267,7 @@ impl<'ir> Schema<'ir> {
         let schemas = || {
             members
                 .iter()
-                .map(|member| syntax.identifier(&schema_name(&member.name)))
+                .map(|member| syntax.identifier(&raw_schema_name(&member.name)))
         };
         match members.as_slice() {
             [] => Err(invalid(format!("{} has no union members", definition.name))),
@@ -262,14 +277,15 @@ impl<'ir> Schema<'ir> {
                 for member in &members {
                     fields.push(self.named_fields(member, &mut BTreeSet::new())?);
                 }
-                if let Some(discriminant) = self.discriminant(&fields) {
-                    Ok(syntax.zod(
+                let union = if let Some(discriminant) = self.discriminant(&fields) {
+                    syntax.zod(
                         "discriminatedUnion",
                         [syntax.string(discriminant), syntax.array(schemas())],
-                    ))
+                    )
                 } else {
-                    Ok(syntax.zod("union", [syntax.array(schemas())]))
-                }
+                    syntax.zod("union", [syntax.array(schemas())])
+                };
+                Ok(syntax.own_object(union))
             }
         }
     }
@@ -400,9 +416,20 @@ fn type_name(name: &str) -> String {
 // A GraphQL name cannot begin with a dollar sign. These names are valid TS type
 // names but are unavailable as strict ECMAScript module bindings.
 fn schema_name(name: &str) -> String {
-    if matches!(name, "arguments" | "eval") {
+    if matches!(name, "arguments" | "eval" | "globalThis") {
         format!("${name}")
     } else {
         type_name(name)
     }
+}
+
+fn is_object(kind: TypeKind) -> bool {
+    matches!(
+        kind,
+        TypeKind::Object | TypeKind::InputObject | TypeKind::Interface
+    )
+}
+
+fn raw_schema_name(name: &str) -> String {
+    format!("$raw_{}", schema_name(name))
 }

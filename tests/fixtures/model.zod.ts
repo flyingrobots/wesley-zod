@@ -1,20 +1,29 @@
 import { z as $z } from "zod";
 import type * as $types from "./model.types.js";
+const $ownFields = (value: unknown): unknown => typeof value === "object" && value !== null && !globalThis.Array.isArray(value) ? globalThis.Object.assign(globalThis.Object.create(null), value) : value;
 export const KindA = $z.enum(["a"]);
 export const KindB = $z.enum(["b"]);
-export const A = $z.object({
+const $raw_A = $z.object({
 	kind: KindA,
 	value: $z.lazy((): $z.ZodType<$types.Node> => Node).nullable()
 });
-export const B = $z.object({
+export const A = $z.preprocess($ownFields, $raw_A);
+const $raw_B = $z.object({
 	kind: KindB,
 	value: $z.int32()
 });
-export const Filter = $z.object({ search: $z.string().nullable().optional() });
-export const Node = $z.object({
+export const B = $z.preprocess($ownFields, $raw_B);
+const $raw_Filter = $z.object({ search: $z.string().nullable().optional() });
+export const Filter = $z.preprocess($ownFields, $raw_Filter);
+const $raw_Node = $z.object({
 	children: $z.array($z.lazy((): $z.ZodType<$types.Node> => Node)),
 	name: $z.string()
 });
-export const Choice = $z.discriminatedUnion("kind", [A, B]);
+export const Node = $z.preprocess($ownFields, $raw_Node);
+export const Choice = $z.preprocess($ownFields, $z.discriminatedUnion("kind", [$raw_A, $raw_B]));
 type $Check<T extends true> = T;
-export type $WesleyZodChecks = [$Check<[$z.infer<typeof A>] extends [$types.A] ? [$types.A] extends [$z.infer<typeof A>] ? true : false : false>, $Check<[$z.infer<typeof B>] extends [$types.B] ? [$types.B] extends [$z.infer<typeof B>] ? true : false : false>, $Check<[$z.infer<typeof Choice>] extends [$types.Choice] ? [$types.Choice] extends [$z.infer<typeof Choice>] ? true : false : false>, $Check<[$z.infer<typeof Filter>] extends [$types.Filter] ? [$types.Filter] extends [$z.infer<typeof Filter>] ? true : false : false>, $Check<[$z.infer<typeof KindA>] extends [$types.KindA] ? [$types.KindA] extends [$z.infer<typeof KindA>] ? true : false : false>, $Check<[$z.infer<typeof KindB>] extends [$types.KindB] ? [$types.KindB] extends [$z.infer<typeof KindB>] ? true : false : false>, $Check<[$z.infer<typeof Node>] extends [$types.Node] ? [$types.Node] extends [$z.infer<typeof Node>] ? true : false : false>];
+type $Equal<
+	A,
+	B
+> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+export type $WesleyZodChecks = [$Check<$Equal<$z.infer<typeof A>, $types.A>>, $Check<$Equal<$z.infer<typeof B>, $types.B>>, $Check<$Equal<$z.infer<typeof Choice>, $types.Choice>>, $Check<$Equal<$z.infer<typeof Filter>, $types.Filter>>, $Check<$Equal<$z.infer<typeof KindA>, $types.KindA>>, $Check<$Equal<$z.infer<typeof KindB>, $types.KindB>>, $Check<$Equal<$z.infer<typeof Node>, $types.Node>>];

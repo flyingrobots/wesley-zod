@@ -1,18 +1,18 @@
 # Wesley Zod
 
-This target emits Zod 4 schemas for each declared type in a published [Wesley](https://github.com/flyingrobots/wesley) L1 IR document. The generated file checks that the inferred type of each validator is assignable both ways to its matching type from Wesley’s TypeScript emitter.
+This target emits Zod 4 schemas for each declared type in a published [Wesley](https://github.com/flyingrobots/wesley) L1 IR document. The generated file checks that the inferred type of each validator equals its matching type from Wesley’s TypeScript emitter.
 
 ## Generate schemas
 
-Build the target with Cargo. Give it a JSON document from Wesley on standard input and a module specifier for the matching TypeScript output. The target writes TypeScript on standard output. This example uses the installed `wesley` CLI from release `v0.4.0-alpha.2` and the same SDL for both emitters.
+Build the target with Cargo. Give it a JSON document from Wesley on standard input and a module specifier for the matching TypeScript output. The target writes TypeScript on standard output. The reference example uses the released Wesley lowerer and declaration-only TypeScript emitter for the same IR.
 
 ```bash
-wesley emit typescript --schema model.graphql --out model.types.ts
-wesley schema lower --schema model.graphql --json |
-  cargo run --locked -- --types-module ./model.types.js > model.zod.ts
+cargo run --locked --example reference -- ir model.graphql > model.ir.json
+cargo run --locked --example reference -- typescript model.ir.json > model.types.ts
+cargo run --locked -- --types-module ./model.types.js < model.ir.json > model.zod.ts
 ```
 
-Import a named schema from `model.zod.ts` to parse a value. Compile the generated files with `tsc --strict` and Zod 4 available. The checks compare the emitted declarations at compile time and add no runtime code.
+Import a named schema from `model.zod.ts` to parse a value. Compile the generated files with `tsc --strict` and Zod 4 available. The checks compare the emitted declarations at compile time and add no runtime code. The declaration-only path includes root types such as `Query`. Wesley’s operation-aware CLI emits separate operation bindings for those roots.
 
 ## Supported IR
 
@@ -20,13 +20,13 @@ The target reads IR 1.0.0 and 1.1.0 through `wesley-ir` 0.4.0-alpha.2 from crate
 
 | IR | Generated validator |
 | --- | --- |
-| Objects, interfaces, and input objects | Zod objects with named fields and inherited interface fields |
+| Objects, interfaces, and input objects | Zod objects with named own properties and fields inherited from GraphQL interfaces |
 | Nullable fields and nested lists | Nullability at each IR level. Nullable input fields also permit omission, matching the TypeScript emitter |
 | Enums | Zod enums over GraphQL values, including single-value enums |
 | Unions | Discriminated unions when every member has a required enum field with disjoint values. Other multi-member unions use `z.union` |
 | References | Direct references to initialized schemas and `z.lazy` for forward and recursive references |
 | GraphQL scalars | String and ID as strings, Boolean as boolean, Float as finite number, and Int as signed 32-bit integer |
-| Custom scalars | `z.unknown()`, matching the TypeScript emitter’s `unknown` |
+| Custom scalars | `unknown` in TypeScript, with the IR’s non-null constraint enforced at runtime |
 
 _Table 1. Structural validation emitted from the published IR._
 
@@ -44,7 +44,7 @@ scripts/witness.sh
 
 The witness uses the published Wesley lowerer and TypeScript emitter from release `0.4.0-alpha.2`. It checks the golden output byte-for-byte, renders the same IR twice, compiles the results with TypeScript, and exercises the emitted validators in Bun. A deliberate change to the independently emitted TypeScript type triggers a compiler error.
 
-Pass a School checkout to `scripts/witness.sh` to run the School playback. The script reads an immutable commit from that checkout and leaves its files untouched. It lowers the original School SDL and compiles all 63 generated schema checks against the TypeScript emitter. The runtime comparison replays the cases from School’s decision-note edge test and adds UUID and discriminator controls. Five of 15 outcomes agree. The generated structural schemas accept ten cases the handwritten schemas reject because the SDL omits constraints for UUIDs, rules, text, evidence, or related fields. Keep the handwritten School validators where those constraints are required. [School SDL](https://github.com/flyingrobots/school/blob/ab1ebe0e0e24be8d3e2c8d635877450c1ee9a76f/server/schema/school.graphql) · [School tests](https://github.com/flyingrobots/school/blob/ab1ebe0e0e24be8d3e2c8d635877450c1ee9a76f/server/core/school.test.ts)
+Pass a School checkout to `scripts/witness.sh` to run the School playback. The script reads an immutable commit from that checkout and leaves its files untouched. It lowers the original School SDL and compiles all 63 generated schema checks against the TypeScript emitter. The runtime comparison replays the cases from School’s decision-note edge test and adds UUID and discriminator controls. Five of 15 accept/reject outcomes agree. For one accepted note the handwritten parser trims whitespace from its reason, while the generated parser preserves the original string. The generated structural schemas accept ten cases the handwritten schemas reject because the SDL omits constraints for UUIDs, rules, text, evidence, or related fields. Keep the handwritten School validators where those constraints are required. [School SDL](https://github.com/flyingrobots/school/blob/ab1ebe0e0e24be8d3e2c8d635877450c1ee9a76f/server/schema/school.graphql) · [School tests](https://github.com/flyingrobots/school/blob/ab1ebe0e0e24be8d3e2c8d635877450c1ee9a76f/server/core/school.test.ts)
 
 ## Code generation
 

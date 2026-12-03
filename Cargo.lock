@@ -1320,6 +1320,7 @@ dependencies = [
  "oxc_codegen",
  "oxc_span",
  "oxc_str",
+ "oxc_syntax",
  "serde_json",
  "thiserror 2.0.21",
  "wesley-core",

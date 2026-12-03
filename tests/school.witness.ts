@@ -59,8 +59,15 @@ compare(
 );
 compare("unknown discriminator", handwritten.SubmitResult, generated.SubmitResult, { status: "surprise" }, false, false);
 
+const parsedReason = {
+  handwritten: handwritten.DecisionNoteInput.parse(validNote).reason,
+  generated: generated.DecisionNoteInput.parse(validNote).reason,
+};
+assert.deepEqual(parsedReason, { handwritten: "Because.", generated: "  Because.  " });
+
 console.log(JSON.stringify({
   cases: rows.length,
   agreements: rows.filter((row) => row.handwritten === row.generated).length,
   divergences: rows.filter((row) => row.handwritten !== row.generated),
+  parsedReason,
 }, null, 2));

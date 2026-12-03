@@ -1,16 +1,17 @@
 use oxc_allocator::{Allocator, ArenaVec};
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, BindingIdentifier, BindingPattern, Declaration, Expression,
-    FormalParameterKind, FormalParameters, IdentifierName, ImportDeclarationSpecifier,
-    ImportOrExportKind, ModuleExportName, ObjectPropertyKind, Program, PropertyKey, Statement,
-    StringLiteral, TSLiteral, TSQualifiedName, TSTupleElement, TSType, TSTypeAnnotation,
-    TSTypeName, TSTypeParameter, TSTypeParameterDeclaration, TSTypeParameterInstantiation,
-    TSTypeQueryExprName, VariableDeclarationKind, VariableDeclarator,
+    FormalParameter, FormalParameterKind, FormalParameters, IdentifierName,
+    ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName, ObjectPropertyKind, Program,
+    PropertyKey, Statement, StringLiteral, TSLiteral, TSQualifiedName, TSTupleElement, TSType,
+    TSTypeAnnotation, TSTypeName, TSTypeParameter, TSTypeParameterDeclaration,
+    TSTypeParameterInstantiation, TSTypeQueryExprName, VariableDeclarationKind, VariableDeclarator,
 };
 use oxc_ast::builder::AstBuilder;
 use oxc_codegen::Codegen;
 use oxc_span::{SPAN, SourceType};
 use oxc_str::{Ident, JSStr};
+use oxc_syntax::operator::{BinaryOperator as Bin, LogicalOperator, UnaryOperator};
 
 const ZOD: &str = "$z";
 const TYPES: &str = "$types";
@@ -115,13 +116,7 @@ impl<'a> Syntax<'a> {
         method: &str,
         args: impl IntoIterator<Item = Expression<'a>>,
     ) -> Expression<'a> {
-        let callee = Expression::new_static_member_expression(
-            SPAN,
-            object,
-            self.name(method),
-            false,
-            &self.ast,
-        );
+        let callee = self.member(object, method);
         Expression::new_call_expression(
             SPAN,
             callee,
@@ -130,6 +125,10 @@ impl<'a> Syntax<'a> {
             false,
             &self.ast,
         )
+    }
+
+    fn member(&self, object: Expression<'a>, name: &str) -> Expression<'a> {
+        Expression::new_static_member_expression(SPAN, object, self.name(name), false, &self.ast)
     }
 
     pub(crate) fn zod(
@@ -161,17 +160,124 @@ impl<'a> Syntax<'a> {
         ObjectPropertyKind::new_object_property(SPAN, key, value, false, &self.ast)
     }
 
-    pub(crate) fn schema(&self, name: &str, value: Expression<'a>) -> Statement<'a> {
-        let pattern = BindingPattern::new_binding_identifier(SPAN, self.ident(name), &self.ast);
+    fn variable(&self, name: &str, value: Expression<'a>) -> Declaration<'a> {
+        let pattern = self.pattern(name);
         let entry = VariableDeclarator::new(SPAN, pattern, None, Some(value), false, &self.ast);
-        let declaration = Declaration::new_variable_declaration(
+        Declaration::new_variable_declaration(
             SPAN,
             VariableDeclarationKind::Const,
             self.collect([entry]),
             false,
             &self.ast,
+        )
+    }
+
+    fn pattern(&self, name: &str) -> BindingPattern<'a> {
+        BindingPattern::new_binding_identifier(SPAN, self.ident(name), &self.ast)
+    }
+
+    pub(crate) fn schema(&self, name: &str, value: Expression<'a>) -> Statement<'a> {
+        Statement::new_export_declaration(SPAN, self.variable(name, value), &self.ast)
+    }
+
+    pub(crate) fn constant(&self, name: &str, value: Expression<'a>) -> Statement<'a> {
+        self.variable(name, value).into()
+    }
+
+    pub(crate) fn own_object(&self, schema: Expression<'a>) -> Expression<'a> {
+        self.zod("preprocess", [self.identifier("$ownFields"), schema])
+    }
+
+    pub(crate) fn own_fields(&self) -> Statement<'a> {
+        let value = || self.identifier("value");
+        let null = || Expression::new_null_literal(SPAN, &self.ast);
+        let global = |name| self.member(self.identifier("globalThis"), name);
+        let is_object = self.binary(
+            Expression::new_unary_expression(SPAN, UnaryOperator::Typeof, value(), &self.ast),
+            Bin::StrictEquality,
+            self.string("object"),
         );
-        Statement::new_export_declaration(SPAN, declaration, &self.ast)
+        let non_null = self.binary(value(), Bin::StrictInequality, null());
+        let not_array = Expression::new_unary_expression(
+            SPAN,
+            UnaryOperator::LogicalNot,
+            self.call(global("Array"), "isArray", [value()]),
+            &self.ast,
+        );
+        let safe_record = self.and(self.and(is_object, non_null), not_array);
+        let own = self.call(
+            global("Object"),
+            "assign",
+            [self.call(global("Object"), "create", [null()]), value()],
+        );
+        let body =
+            Expression::new_conditional_expression(SPAN, safe_record, own, value(), &self.ast);
+        self.constant(
+            "$ownFields",
+            self.value_arrow(body, TSType::new_ts_unknown_keyword(SPAN, &self.ast)),
+        )
+    }
+
+    pub(crate) fn custom_scalar(&self) -> Expression<'a> {
+        let present = self.binary(
+            self.identifier("value"),
+            Bin::StrictInequality,
+            self.identifier("undefined"),
+        );
+        let non_null = self.binary(
+            self.identifier("value"),
+            Bin::StrictInequality,
+            Expression::new_null_literal(SPAN, &self.ast),
+        );
+        let predicate = self.value_arrow(
+            self.and(present, non_null),
+            TSType::new_ts_boolean_keyword(SPAN, &self.ast),
+        );
+        self.call(self.zod("unknown", []), "refine", [predicate])
+    }
+
+    fn value_arrow(&self, body: Expression<'a>, result: TSType<'a>) -> Expression<'a> {
+        let input = TSTypeAnnotation::boxed(
+            SPAN,
+            TSType::new_ts_unknown_keyword(SPAN, &self.ast),
+            &self.ast,
+        );
+        let parameter = FormalParameter::new(
+            SPAN,
+            self.vector(),
+            self.pattern("value"),
+            Some(input),
+            None,
+            false,
+            None,
+            false,
+            false,
+            &self.ast,
+        );
+        let params = FormalParameters::boxed(
+            SPAN,
+            FormalParameterKind::ArrowFormalParameters,
+            self.collect([parameter]),
+            None,
+            &self.ast,
+        );
+        Expression::new_arrow_function_expression(
+            SPAN,
+            false,
+            None,
+            params,
+            Some(TSTypeAnnotation::boxed(SPAN, result, &self.ast)),
+            body.into(),
+            &self.ast,
+        )
+    }
+
+    fn binary(&self, left: Expression<'a>, op: Bin, right: Expression<'a>) -> Expression<'a> {
+        Expression::new_binary_expression(SPAN, left, op, right, &self.ast)
+    }
+
+    fn and(&self, left: Expression<'a>, right: Expression<'a>) -> Expression<'a> {
+        Expression::new_logical_expression(SPAN, left, LogicalOperator::And, right, &self.ast)
     }
 
     fn type_ref(
@@ -251,13 +357,54 @@ impl<'a> Syntax<'a> {
         )
     }
 
-    fn assignable(&self, left: TSType<'a>, right: TSType<'a>, yes: TSType<'a>) -> TSType<'a> {
-        TSType::new_ts_conditional_type(
+    fn type_parameters(
+        &self,
+        params: impl IntoIterator<Item = (&'static str, Option<TSType<'a>>)>,
+    ) -> oxc_allocator::ArenaBox<'a, TSTypeParameterDeclaration<'a>> {
+        let params = self.collect(params.into_iter().map(|(name, bound)| {
+            TSTypeParameter::new(
+                SPAN,
+                self.binding(name),
+                bound,
+                None,
+                false,
+                false,
+                false,
+                &self.ast,
+            )
+        }));
+        TSTypeParameterDeclaration::boxed(SPAN, params, &self.ast)
+    }
+
+    fn comparison_function(&self, type_name: &str) -> TSType<'a> {
+        let number = |value| {
+            TSType::new_ts_literal_type(
+                SPAN,
+                TSLiteral::new_numeric_literal(SPAN, value, None, &self.ast),
+                &self.ast,
+            )
+        };
+        let conditional = TSType::new_ts_conditional_type(
             SPAN,
-            self.tuple([left]),
-            self.tuple([right]),
-            yes,
-            self.boolean(false),
+            self.type_ref(None, "T", []),
+            self.type_ref(None, type_name, []),
+            number(1.0),
+            number(2.0),
+            &self.ast,
+        );
+        let params = FormalParameters::boxed(
+            SPAN,
+            FormalParameterKind::Signature,
+            self.vector(),
+            None,
+            &self.ast,
+        );
+        TSType::new_ts_function_type(
+            SPAN,
+            Some(self.type_parameters([("T", None)])),
+            None,
+            params,
+            TSTypeAnnotation::boxed(SPAN, conditional, &self.ast),
             &self.ast,
         )
     }
@@ -265,34 +412,36 @@ impl<'a> Syntax<'a> {
     pub(crate) fn checks(
         &self,
         names: impl IntoIterator<Item = (String, String)>,
-    ) -> [Statement<'a>; 2] {
-        let param = TSTypeParameter::new(
-            SPAN,
-            self.binding("T"),
-            Some(self.boolean(true)),
-            None,
-            false,
-            false,
-            false,
-            &self.ast,
-        );
-        let params = TSTypeParameterDeclaration::boxed(SPAN, self.collect([param]), &self.ast);
+    ) -> [Statement<'a>; 3] {
         let assert = Statement::new_ts_type_alias_declaration(
             SPAN,
             self.binding("$Check"),
-            Some(params),
+            Some(self.type_parameters([("T", Some(self.boolean(true)))])),
             self.type_ref(None, "T", []),
             false,
             &self.ast,
         );
-        let checked = self.tuple(names.into_iter().map(|(schema_name, type_name)| {
-            let back = self.assignable(
-                self.expected(&type_name),
-                self.inferred(&schema_name),
+        let equal = Statement::new_ts_type_alias_declaration(
+            SPAN,
+            self.binding("$Equal"),
+            Some(self.type_parameters([("A", None), ("B", None)])),
+            TSType::new_ts_conditional_type(
+                SPAN,
+                self.comparison_function("A"),
+                self.comparison_function("B"),
                 self.boolean(true),
+                self.boolean(false),
+                &self.ast,
+            ),
+            false,
+            &self.ast,
+        );
+        let checked = self.tuple(names.into_iter().map(|(schema_name, type_name)| {
+            let both = self.type_ref(
+                None,
+                "$Equal",
+                [self.inferred(&schema_name), self.expected(&type_name)],
             );
-            let both =
-                self.assignable(self.inferred(&schema_name), self.expected(&type_name), back);
             self.type_ref(None, "$Check", [both])
         }));
         let declaration = Declaration::new_ts_type_alias_declaration(
@@ -305,6 +454,7 @@ impl<'a> Syntax<'a> {
         );
         [
             assert,
+            equal,
             Statement::new_export_declaration(SPAN, declaration, &self.ast),
         ]
     }
