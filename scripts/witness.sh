@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$repo"
-cargo build --locked --bin wesley-zod --example reference --example normalized_contract --example contract_values --example compound_contract
+cargo build --locked --bin wesley-zod --example reference --example normalized_contract --example contract_values --example compound_contract --example unrestricted_contract
 case_dir=$(mktemp -d "$repo/target/wesley-zod-witness.XXXXXX")
 generator="$repo/target/debug/wesley-zod"
 reference="$repo/target/debug/examples/reference"
@@ -34,6 +34,14 @@ bun "$case_dir/model.witness.ts"
 cp tests/normalized-contract.witness.ts "$case_dir/"
 check "$case_dir/normalized-contract.witness.ts"
 bun "$case_dir/normalized-contract.witness.ts"
+unrestricted="$repo/target/debug/examples/unrestricted_contract"
+"$unrestricted" > "$case_dir/unrestricted-contract.zod.ts"
+"$unrestricted" optional > "$case_dir/unrestricted-optional.zod.ts"
+"$unrestricted" non-null > "$case_dir/unrestricted-non-null.zod.ts"
+"$unrestricted" reference > "$case_dir/unrestricted-reference.zod.ts"
+cp tests/unrestricted-contract.witness.ts "$case_dir/"
+check "$case_dir/unrestricted-contract.witness.ts"
+bun "$case_dir/unrestricted-contract.witness.ts"
 "$repo/target/debug/examples/contract_values" > "$case_dir/contract-values.zod.ts"
 "$repo/target/debug/examples/contract_values" > "$case_dir/contract-values-repeat.zod.ts"
 cmp "$case_dir/contract-values.zod.ts" "$case_dir/contract-values-repeat.zod.ts"
