@@ -18,6 +18,7 @@ assert.equal(OwnFields.safeParse({ kind: "first", constructor: 42 }).success, tr
 assert.equal(OwnFields.safeParse({ kind: "second" }).success, true);
 assert.equal(Search.safeParse({ filters: null }).success, true);
 assert.equal(Search.safeParse({ filters: [[null]] }).success, false);
+assert.deepEqual(Search.parse(globalThis.Object.create({ filters: [[null]] })), {});
 
 const nonEnumerable = globalThis.Object.defineProperty({}, "box", { value: validBox });
 assert.equal(Query.safeParse(nonEnumerable).success, true, "declared own fields need not be enumerable");

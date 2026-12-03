@@ -215,13 +215,28 @@ impl<'a> Syntax<'a> {
             &self.ast,
         );
         let safe_record = self.and(self.and(is_object, non_null), not_array);
-        let own = self.call(
-            global("Object"),
-            "defineProperties",
-            [
-                self.call(global("Object"), "create", [null()]),
-                self.call(global("Object"), "getOwnPropertyDescriptors", [value()]),
-            ],
+        let target = || self.identifier("target");
+        let key = || self.identifier("key");
+        let parameters = || [self.parameter("target", None), self.parameter("key", None)];
+        let has_own = || self.call(global("Object"), "hasOwn", [target(), key()]);
+        // Read only the fields Zod requests, using the input as the getter's receiver.
+        let get = Expression::new_conditional_expression(
+            SPAN,
+            has_own(),
+            self.call(global("Reflect"), "get", [target(), key()]),
+            self.identifier("undefined"),
+            &self.ast,
+        );
+        let traps = self.object(self.collect([
+            self.property("get", self.arrow(parameters(), get, None)),
+            self.property("has", self.arrow(parameters(), has_own(), None)),
+        ]));
+        let own = Expression::new_new_expression(
+            SPAN,
+            global("Proxy"),
+            None,
+            self.collect([Argument::from(value()), Argument::from(traps)]),
+            &self.ast,
         );
         let body =
             Expression::new_conditional_expression(SPAN, safe_record, own, value(), &self.ast);
@@ -250,27 +265,35 @@ impl<'a> Syntax<'a> {
     }
 
     fn value_arrow(&self, body: Expression<'a>, result: TSType<'a>) -> Expression<'a> {
-        let input = TSTypeAnnotation::boxed(
-            SPAN,
-            TSType::new_ts_unknown_keyword(SPAN, &self.ast),
-            &self.ast,
-        );
-        let parameter = FormalParameter::new(
+        let unknown = TSType::new_ts_unknown_keyword(SPAN, &self.ast);
+        self.arrow([self.parameter("value", Some(unknown))], body, Some(result))
+    }
+
+    fn parameter(&self, name: &str, annotation: Option<TSType<'a>>) -> FormalParameter<'a> {
+        FormalParameter::new(
             SPAN,
             self.vector(),
-            self.pattern("value"),
-            Some(input),
+            self.pattern(name),
+            annotation.map(|kind| TSTypeAnnotation::boxed(SPAN, kind, &self.ast)),
             None,
             false,
             None,
             false,
             false,
             &self.ast,
-        );
+        )
+    }
+
+    fn arrow(
+        &self,
+        parameters: impl IntoIterator<Item = FormalParameter<'a>>,
+        body: Expression<'a>,
+        result: Option<TSType<'a>>,
+    ) -> Expression<'a> {
         let params = FormalParameters::boxed(
             SPAN,
             FormalParameterKind::ArrowFormalParameters,
-            self.collect([parameter]),
+            self.collect(parameters),
             None,
             &self.ast,
         );
@@ -279,7 +302,7 @@ impl<'a> Syntax<'a> {
             false,
             None,
             params,
-            Some(TSTypeAnnotation::boxed(SPAN, result, &self.ast)),
+            result.map(|kind| TSTypeAnnotation::boxed(SPAN, kind, &self.ast)),
             body.into(),
             &self.ast,
         )
