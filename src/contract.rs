@@ -1,5 +1,7 @@
 //! Structured emission from consumer-owned normalization.
 
+mod references;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_allocator::Allocator;
@@ -260,21 +262,45 @@ pub fn emit_contract_document_zod<'contract>(
     definitions: &[ContractDefinition<'contract>],
     format_module: Option<&str>,
 ) -> Result<String, EmitError> {
+    emit_document(name, schema, definitions, format_module, None)
+}
+
+fn emit_document<'contract>(
+    name: &str,
+    schema: &ContractSchema<'contract>,
+    definitions: &[ContractDefinition<'contract>],
+    format_module: Option<&str>,
+    types_module: Option<&str>,
+) -> Result<String, EmitError> {
     if !graphql_name(name) {
         return Err(invalid(format!("Invalid contract export name {name:?}")));
     }
     let allocator = Allocator::default();
     let syntax = Syntax::new(&allocator);
     let mut emitter = ContractEmitter::new(&syntax, definitions)?;
+    if !emitter.recursive.is_empty() && types_module.is_none() {
+        return Err(invalid(
+            "Recursive contract requires a type module".to_owned(),
+        ));
+    }
     let value = emitter.expression(schema)?;
     for definition in definitions {
-        if !emitter.references.contains_key(definition.name) {
+        if let Some(binding) = emitter.recursive.get(definition.name) {
+            let body = binding.body.clone();
+            let validation = emitter.expression(&definition.schema)?;
+            emitter
+                .declarations
+                .push(syntax.constant(&body, validation));
+        } else if !emitter.references.contains_key(definition.name) {
             emitter.reference(definition.name)?;
         }
     }
 
     let mut body = syntax.vector();
-    body.push(syntax.zod_import());
+    match types_module.filter(|_| !emitter.recursive.is_empty()) {
+        Some(module) => body.extend(syntax.imports(module)),
+        None => body.push(syntax.zod_import()),
+    }
     if emitter.support.contains(&RuntimeSupport::Format) {
         let module = format_module
             .filter(|module| !module.trim().is_empty())
@@ -293,10 +319,45 @@ pub fn emit_contract_document_zod<'contract>(
     } else {
         value
     };
+    for (&name, binding) in &emitter.recursive {
+        body.push(syntax.constant(&binding.reference, syntax.lazy(&binding.body, name)));
+    }
     body.extend(emitter.declarations);
     body.push(syntax.constant("$contract", value));
     body.push(syntax.export_alias("$contract", name));
+    if !emitter.recursive.is_empty() {
+        body.extend(
+            syntax.checks(
+                emitter
+                    .recursive
+                    .into_iter()
+                    .map(|(name, binding)| (binding.body, name.to_owned())),
+            ),
+        );
+    }
     Ok(syntax.print(body))
+}
+
+/// Emit a normalized contract with recursive references bound to types from another module.
+///
+/// The type module exports the declared names used by recursive definitions.
+///
+/// # Errors
+///
+/// Returns an emission error for an invalid contract or type module specifier.
+pub fn emit_contract_document_zod_with_types<'contract>(
+    name: &str,
+    schema: &ContractSchema<'contract>,
+    definitions: &[ContractDefinition<'contract>],
+    format_module: Option<&str>,
+    types_module: &str,
+) -> Result<String, EmitError> {
+    if types_module.trim().is_empty() {
+        return Err(invalid(
+            "Recursive contract type module specifier is empty".to_owned(),
+        ));
+    }
+    emit_document(name, schema, definitions, format_module, Some(types_module))
 }
 
 /// Emit a TypeScript module exporting the normalized contract as a Zod 4 validator.
@@ -316,15 +377,16 @@ struct ContractEmitter<'ast, 'syntax, 'contract> {
     syntax: &'syntax Syntax<'ast>,
     definitions: BTreeMap<&'contract str, ContractSchema<'contract>>,
     visiting: BTreeSet<&'contract str>,
-    references: BTreeMap<&'contract str, ResolvedReference>,
+    references: BTreeMap<&'contract str, Option<String>>,
+    recursive: BTreeMap<&'contract str, RecursiveBinding>,
+    reference_facts: BTreeMap<&'contract str, references::ReferenceFacts>,
     declarations: Vec<Statement<'ast>>,
     support: BTreeSet<RuntimeSupport>,
 }
 
-struct ResolvedReference {
-    binding: Option<String>,
-    accepts_null: bool,
-    unrestricted: bool,
+struct RecursiveBinding {
+    reference: String,
+    body: String,
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -358,11 +420,27 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
                 )));
             }
         }
+        let references::ReferencePlan { recursive, facts } = references::plan(&definitions)?;
+        let recursive = recursive
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                (
+                    name,
+                    RecursiveBinding {
+                        reference: format!("$recursive{index}"),
+                        body: format!("$recursiveBody{index}"),
+                    },
+                )
+            })
+            .collect();
         Ok(Self {
             syntax,
             definitions,
             visiting: BTreeSet::new(),
             references: BTreeMap::new(),
+            recursive,
+            reference_facts: facts,
             declarations: Vec::new(),
             support: BTreeSet::new(),
         })
@@ -386,28 +464,18 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
     }
 
     fn reference(&mut self, name: &'contract str) -> Result<String, EmitError> {
-        if let Some(binding) = self
-            .references
-            .get(name)
-            .and_then(|value| value.binding.as_ref())
-        {
+        if let Some(binding) = self.recursive.get(name) {
+            return Ok(binding.reference.clone());
+        }
+        if let Some(binding) = self.references.get(name).and_then(Option::as_ref) {
             return Ok(binding.clone());
         }
         let schema = self.definition(name)?;
         self.enter_reference(name)?;
         let value = self.expression(&schema)?;
         self.visiting.remove(name);
-        let accepts_null = self.accepts_null(&schema);
-        let unrestricted = self.is_unrestricted(&schema);
         let binding = self.declare("$reference", value);
-        self.references.insert(
-            name,
-            ResolvedReference {
-                binding: Some(binding.clone()),
-                accepts_null,
-                unrestricted,
-            },
-        );
+        self.references.insert(name, Some(binding.clone()));
         Ok(binding)
     }
 
@@ -494,7 +562,7 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
                 )));
             }
             let expression = self.expression(&field.schema)?;
-            let value = if self.is_unrestricted(&field.schema) {
+            let value = if references::is_unrestricted(&field.schema, &self.reference_facts) {
                 if field.nullable {
                     expression
                 } else {
@@ -504,7 +572,7 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
                     syntax.preserve_value(expression, syntax.not_rule(is_null))
                 }
             } else {
-                if self.accepts_null(&field.schema) {
+                if references::accepts_null(&field.schema, &self.reference_facts) {
                     return Err(invalid(format!(
                         "Use the nullable setting on field {:?}",
                         field.name
@@ -524,77 +592,6 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
             ObjectClosure::Closed => "strictObject",
         };
         Ok(syntax.own_object(syntax.zod(method, [syntax.object(properties)])))
-    }
-
-    fn is_unrestricted(&self, schema: &ContractSchema<'contract>) -> bool {
-        match schema {
-            ContractSchema::Unknown => true,
-            ContractSchema::Reference(name) => self
-                .references
-                .get(name)
-                .is_some_and(|reference| reference.unrestricted),
-            _ => false,
-        }
-    }
-
-    fn accepts_null(&self, schema: &ContractSchema<'contract>) -> bool {
-        // Check after expression compilation has validated the reference graph.
-        match schema {
-            ContractSchema::Unknown | ContractSchema::Nullable(_) => true,
-            ContractSchema::Reference(name) => self
-                .references
-                .get(name)
-                .is_some_and(|reference| reference.accepts_null),
-            ContractSchema::AnyOf(items) => items.iter().any(|item| self.accepts_null(item)),
-            ContractSchema::OneOf(items) => {
-                items
-                    .iter()
-                    .filter(|item| self.accepts_null(item))
-                    .take(2)
-                    .count()
-                    == 1
-            }
-            ContractSchema::AllOf(items) => items.iter().all(|item| self.accepts_null(item)),
-            ContractSchema::Constrained { shape, predicate } => {
-                self.accepts_null(shape) && self.predicate_accepts_null(predicate)
-            }
-            _ => false,
-        }
-    }
-
-    fn predicate_accepts_null(&self, predicate: &ContractPredicate<'contract>) -> bool {
-        match predicate {
-            ContractPredicate::Schema(schema) => self.accepts_null(schema),
-            ContractPredicate::All(rules) => {
-                rules.iter().all(|rule| self.predicate_accepts_null(rule))
-            }
-            ContractPredicate::Any(rules) => {
-                rules.iter().any(|rule| self.predicate_accepts_null(rule))
-            }
-            ContractPredicate::One(rules) => {
-                rules
-                    .iter()
-                    .filter(|rule| self.predicate_accepts_null(rule))
-                    .take(2)
-                    .count()
-                    == 1
-            }
-            ContractPredicate::Not(rule) => !self.predicate_accepts_null(rule),
-            ContractPredicate::If {
-                condition,
-                then,
-                otherwise,
-            } => {
-                if self.predicate_accepts_null(condition) {
-                    self.predicate_accepts_null(then)
-                } else {
-                    otherwise.is_none_or(|rule| self.predicate_accepts_null(rule))
-                }
-            }
-            ContractPredicate::Present(_)
-            | ContractPredicate::Absent(_)
-            | ContractPredicate::Field { .. } => false,
-        }
     }
 
     fn combination(
@@ -667,6 +664,10 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
         visited: &mut BTreeSet<&'contract str>,
         branches: &mut Vec<String>,
     ) -> Result<(), EmitError> {
+        if self.recursive.contains_key(name) {
+            branches.push(self.reference(name)?);
+            return Ok(());
+        }
         let schema = self.definition(name)?;
         let members = match &schema {
             ContractSchema::AllOf(members) => *members,
@@ -679,13 +680,7 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
         self.enter_reference(name)?;
         self.conjuncts(members, visited, branches)?;
         self.visiting.remove(name);
-        let accepts_null = self.accepts_null(&schema);
-        let unrestricted = self.is_unrestricted(&schema);
-        self.references.entry(name).or_insert(ResolvedReference {
-            binding: None,
-            accepts_null,
-            unrestricted,
-        });
+        self.references.entry(name).or_insert(None);
         Ok(())
     }
 

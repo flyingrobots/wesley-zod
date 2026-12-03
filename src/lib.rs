@@ -21,7 +21,8 @@ use crate::syntax::Syntax;
 pub use contract::{
     ContractDefinition, ContractField, ContractFormat, ContractLiteral, ContractPredicate,
     ContractSchema, FieldPresence, LengthBounds, NumberBounds, NumberKind, ObjectClosure, Pattern,
-    ValidatedPattern, emit_contract_document_zod, emit_contract_zod,
+    ValidatedPattern, emit_contract_document_zod, emit_contract_document_zod_with_types,
+    emit_contract_zod,
 };
 
 /// Why a schema could not be emitted.

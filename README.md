@@ -34,6 +34,8 @@ The compound and structured witnesses cover the primitive and compound inventory
 
 The emitter checks each distinct branch in a conjunction against the original input. References shared through nested conjunctions reuse a single check. Exact-one alternatives evaluate their matching branches separately.
 
+Use `emit_contract_document_zod_with_types` to emit recursive named definitions. Pass a TypeScript module that exports the names in each recursive component. The emitter declares lazy validators and checks their bodies against those exported types. Every cycle must consume an object field or array element. The [recursive example](examples/recursive_contract.rs) validates finite nested JSON and checks its inferred type against a separate module.
+
 | Format | Representative exercises |
 | --- | --- |
 | Blast radius | Required and optional triggers, Boolean literal predicates, conjunction and negation |
