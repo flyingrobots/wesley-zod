@@ -221,6 +221,14 @@ impl<'a> Syntax<'a> {
     }
 
     pub(crate) fn own_fields(&self) -> Statement<'a> {
+        self.own_fields_view(false)
+    }
+
+    pub(crate) fn contract_own_fields(&self) -> Statement<'a> {
+        self.own_fields_view(true)
+    }
+
+    fn own_fields_view(&self, enumerate: bool) -> Statement<'a> {
         let value = || self.identifier("value");
         let null = || Expression::new_null_literal(SPAN, &self.ast);
         let global = |name| self.member(self.identifier("globalThis"), name);
@@ -248,10 +256,36 @@ impl<'a> Syntax<'a> {
             self.identifier("undefined"),
             &self.ast,
         );
-        let traps = self.object(self.collect([
+        let mut traps = self.collect([
             self.property("get", self.arrow(parameters(), get, None)),
             self.property("has", self.arrow(parameters(), has_own(), None)),
-        ]));
+        ]);
+        if enumerate {
+            let names = self.call(global("Object"), "getOwnPropertyNames", [value()]);
+            traps.push(self.property("ownKeys", self.arrow([], names, None)));
+            let descriptor = self.object(self.collect([
+                self.property(
+                    "configurable",
+                    Expression::new_boolean_literal(SPAN, true, &self.ast),
+                ),
+                self.property(
+                    "enumerable",
+                    Expression::new_boolean_literal(SPAN, true, &self.ast),
+                ),
+            ]));
+            let describe = Expression::new_conditional_expression(
+                SPAN,
+                has_own(),
+                descriptor,
+                self.identifier("undefined"),
+                &self.ast,
+            );
+            traps.push(self.property(
+                "getOwnPropertyDescriptor",
+                self.arrow(parameters(), describe, None),
+            ));
+        }
+        let traps = self.object(traps);
         // The read-only view has an empty target so source mutations cannot change its invariants.
         let empty = self.call(global("Object"), "create", [null()]);
         let own = Expression::new_new_expression(

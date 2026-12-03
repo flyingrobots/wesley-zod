@@ -20,7 +20,7 @@ Import a named schema from `model.zod.ts` to parse a value. The checks compare t
 
 ## Emit a normalized consumer contract
 
-Use `emit_contract_zod` to render a named Zod validator from a `ContractSchema`. A field specifies presence and nullability independently. An object can keep or reject additional own properties. String patterns take their ECMAScript source and flags from the consumer.
+Use `emit_contract_zod` to render a named Zod validator from a `ContractSchema`. A field specifies presence and nullability independently. An object can keep or reject additional own string properties. String patterns take their ECMAScript source and flags from the consumer.
 
 The [normalized contract example](examples/normalized_contract.rs) shows an optional string, a required nullable string, a closed object, and a case-insensitive pattern. The witness runs its generated validator and checks the inferred type against an independently declared TypeScript shape.
 

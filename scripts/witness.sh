@@ -30,6 +30,7 @@ check "$case_dir/model.zod.ts"
 bun "$case_dir/model.witness.ts"
 
 "$repo/target/debug/examples/normalized_contract" > "$case_dir/normalized-contract.zod.ts"
+"$repo/target/debug/examples/normalized_contract" open > "$case_dir/normalized-open.zod.ts"
 cp tests/normalized-contract.witness.ts "$case_dir/"
 check "$case_dir/normalized-contract.witness.ts"
 bun "$case_dir/normalized-contract.witness.ts"

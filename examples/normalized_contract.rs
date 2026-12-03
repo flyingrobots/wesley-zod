@@ -28,9 +28,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             nullable: false,
         },
     ];
+    let closure = if std::env::args().nth(1).as_deref() == Some("open") {
+        ObjectClosure::Open
+    } else {
+        ObjectClosure::Closed
+    };
     let schema = ContractSchema::Object {
         fields: &fields,
-        closure: ObjectClosure::Closed,
+        closure,
     };
     io::stdout()
         .lock()

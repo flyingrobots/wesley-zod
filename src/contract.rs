@@ -26,10 +26,10 @@ pub enum FieldPresence {
     Optional,
 }
 
-/// How the validator handles additional own properties.
+/// How the validator handles additional own string properties.
 #[derive(Clone, Copy, Debug)]
 pub enum ObjectClosure {
-    /// Keep additional properties in the parsed object.
+    /// Use a Zod loose object to retain additional properties.
     Open,
     /// Refuse additional properties.
     Closed,
@@ -83,7 +83,7 @@ pub fn emit_contract_zod(name: &str, schema: &ContractSchema<'_>) -> Result<Stri
     let mut body = syntax.vector();
     body.push(syntax.zod_import());
     if matches!(schema, ContractSchema::Object { .. }) {
-        body.push(syntax.own_fields());
+        body.push(syntax.contract_own_fields());
     }
     body.push(syntax.constant("$contract", value));
     body.push(syntax.export_alias("$contract", name));
