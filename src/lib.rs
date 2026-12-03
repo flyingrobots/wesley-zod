@@ -20,7 +20,7 @@ use crate::syntax::Syntax;
 
 pub use contract::{
     ContractField, ContractLiteral, ContractSchema, FieldPresence, LengthBounds, NumberBounds,
-    NumberKind, ObjectClosure, Pattern, emit_contract_zod,
+    NumberKind, ObjectClosure, Pattern, ValidatedPattern, emit_contract_zod,
 };
 
 /// Why a schema could not be emitted.

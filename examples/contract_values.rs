@@ -1,8 +1,9 @@
 use std::io::{self, Write};
+use std::process::Command;
 
 use wesley_zod::{
     ContractField, ContractLiteral, ContractSchema, EmitError, FieldPresence, LengthBounds,
-    NumberBounds, NumberKind, ObjectClosure, Pattern, emit_contract_zod,
+    NumberBounds, NumberKind, ObjectClosure, Pattern, ValidatedPattern, emit_contract_zod,
 };
 
 const SHORT_TEXT: ContractSchema<'static> = ContractSchema::Text {
@@ -138,6 +139,26 @@ fn config(as_array: bool) -> Result<String, EmitError> {
     }
 }
 
+fn bun_pattern<'a>(source: &'a str, flags: &'a str) -> Result<ValidatedPattern<'a>, EmitError> {
+    ValidatedPattern::new(Pattern { source, flags }, |pattern| {
+        let output = Command::new("bun")
+            .args([
+                "-e",
+                "new RegExp(process.argv[1], process.argv[2]);",
+                "--",
+                pattern.source,
+                pattern.flags,
+            ])
+            .output()
+            .map_err(|error| error.to_string())?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+        }
+    })
+}
+
 fn controls() -> Result<String, EmitError> {
     let nullable_boolean = ContractSchema::Nullable(&ContractSchema::Boolean);
     let fields = [
@@ -157,10 +178,7 @@ fn controls() -> Result<String, EmitError> {
         required(
             "text",
             ContractSchema::Text {
-                pattern: Some(Pattern {
-                    source: "(?:🧳|é)",
-                    flags: "iu",
-                }),
+                pattern: Some(bun_pattern("(?:🧳|é)", "iu")?),
                 bounds: LengthBounds {
                     minimum: Some(2),
                     maximum: Some(2),
@@ -192,9 +210,19 @@ fn controls() -> Result<String, EmitError> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let output = match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args().skip(1);
+    let output = match args.next().as_deref() {
         Some("controls") => controls()?,
         Some("array") => config(true)?,
+        Some("pattern") => {
+            let source = args.next().ok_or("Expected a pattern source")?;
+            let flags = args.next().ok_or("Expected pattern flags")?;
+            let schema = ContractSchema::Text {
+                pattern: Some(bun_pattern(&source, &flags)?),
+                bounds: LengthBounds::default(),
+            };
+            emit_contract_zod("TextPattern", &schema)?
+        }
         _ => config(false)?,
     };
     let mut stdout = io::stdout().lock();

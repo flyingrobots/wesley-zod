@@ -13,7 +13,6 @@ wesley-ir = "=0.4.0-alpha.2"
 oxc_allocator = "=0.161.0"
 oxc_ast = "=0.161.0"
 oxc_codegen = { version = "=0.161.0", default-features = false }
-oxc_regular_expression = "=0.161.0"
 oxc_span = "=0.161.0"
 thiserror = "2"
 oxc_str = "=0.161.0"

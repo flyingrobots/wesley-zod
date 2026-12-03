@@ -43,6 +43,25 @@ cp tests/contract-values.witness.ts tests/fixtures/footprint-configuration-names
 check "$case_dir/contract-values.witness.ts"
 bun "$case_dir/contract-values.witness.ts"
 
+expect_invalid_pattern() {
+  if "$repo/target/debug/examples/contract_values" pattern "$1" "$2" \
+      > "$case_dir/invalid-pattern.ts" 2> "$case_dir/invalid-pattern.log"; then
+    echo "Accepted invalid ECMAScript constructor arguments" >&2
+    exit 1
+  fi
+  test ! -s "$case_dir/invalid-pattern.ts"
+  grep -qF 'Invalid ECMAScript text pattern' "$case_dir/invalid-pattern.log"
+}
+expect_invalid_pattern '[' 'u'
+expect_invalid_pattern 'abc' 'gg'
+expect_invalid_pattern '\A' 'u'
+for pattern in '' '/' $'\n' '\p{Letter}'; do
+  "$repo/target/debug/examples/contract_values" pattern "$pattern" 'u' > "$case_dir/constructor-pattern.ts"
+  bun "$case_dir/constructor-pattern.ts"
+done
+"$repo/target/debug/examples/contract_values" pattern 'x{9007199254740992}' '' > "$case_dir/constructor-pattern.ts"
+bun "$case_dir/constructor-pattern.ts"
+
 mkdir -- "$case_dir/mutation"
 cp "$case_dir/model.zod.ts" "$case_dir/mutation/"
 sed 's/search?: string/search?: number/' "$case_dir/model.types.ts" > "$case_dir/mutation/model.types.ts"

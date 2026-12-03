@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Expression;
-use oxc_regular_expression::{LiteralParser, Options};
 
 use crate::syntax::Syntax;
 use crate::{EmitError, graphql_name, invalid, nullable};
@@ -16,6 +15,28 @@ pub struct Pattern<'a> {
     pub source: &'a str,
     /// The `RegExp` flags, or an empty string.
     pub flags: &'a str,
+}
+
+/// A pattern checked by the authority for the consumer's JavaScript runtime.
+#[derive(Clone, Copy, Debug)]
+pub struct ValidatedPattern<'a>(Pattern<'a>);
+
+impl<'a> ValidatedPattern<'a> {
+    /// Validate these exact constructor arguments with the consumer's chosen ECMAScript checker.
+    ///
+    /// The validator must check both source and flags. No normalization is applied to either.
+    ///
+    /// # Errors
+    ///
+    /// Returns the checker's diagnostic as an emission error if it refuses the pattern.
+    pub fn new(
+        pattern: Pattern<'a>,
+        validate: impl FnOnce(Pattern<'a>) -> Result<(), String>,
+    ) -> Result<Self, EmitError> {
+        validate(pattern)
+            .map_err(|reason| invalid(format!("Invalid ECMAScript text pattern: {reason}")))?;
+        Ok(Self(pattern))
+    }
 }
 
 /// Whether the field may be omitted from its object.
@@ -97,7 +118,7 @@ pub enum ContractSchema<'a> {
     /// Text with an optional pattern and inclusive Unicode code-point length bounds.
     Text {
         /// The exact pattern and flags, when constrained.
-        pattern: Option<Pattern<'a>>,
+        pattern: Option<ValidatedPattern<'a>>,
         /// The permitted code-point count.
         bounds: LengthBounds,
     },
@@ -141,7 +162,7 @@ pub enum ContractSchema<'a> {
 ///
 /// Returns an error for a name outside the ASCII identifier form, a duplicate field,
 /// the unsupported `__proto__` property, a nullable wrapper directly on a field's schema,
-/// or invalid text patterns, enum values, numeric literals, or bounds.
+/// or invalid enum values, numeric literals, or bounds.
 pub fn emit_contract_zod(name: &str, schema: &ContractSchema<'_>) -> Result<String, EmitError> {
     if !graphql_name(name) {
         return Err(invalid(format!("Invalid contract export name {name:?}")));
@@ -170,10 +191,7 @@ fn expression<'a>(
         }
         ContractSchema::Text { pattern, bounds } => {
             validate_lengths("text", *bounds)?;
-            if let Some(pattern) = pattern {
-                validate_text_pattern(*pattern)?;
-            }
-            Ok(syntax.contract_text(*pattern, *bounds))
+            Ok(syntax.contract_text(pattern.map(|validated| validated.0), *bounds))
         }
         ContractSchema::Boolean => Ok(syntax.zod("boolean", [])),
         ContractSchema::Number { kind, bounds } => {
@@ -267,19 +285,6 @@ fn validate_lengths(kind: &str, bounds: LengthBounds) -> Result<(), EmitError> {
         return Err(invalid(format!("{kind} minimum length exceeds maximum")));
     }
     Ok(())
-}
-
-fn validate_text_pattern(pattern: Pattern<'_>) -> Result<(), EmitError> {
-    let allocator = Allocator::default();
-    LiteralParser::new(
-        &allocator,
-        pattern.source,
-        Some(pattern.flags),
-        Options::default(),
-    )
-    .parse()
-    .map(|_| ())
-    .map_err(|error| invalid(format!("Invalid ECMAScript text pattern: {error}")))
 }
 
 fn validate_number_bounds(bounds: NumberBounds) -> Result<(), EmitError> {

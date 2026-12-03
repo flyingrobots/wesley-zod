@@ -24,7 +24,7 @@ Use `emit_contract_zod` to render a named Zod validator from a `ContractSchema`.
 
 The [normalized contract example](examples/normalized_contract.rs) shows an optional string, a required nullable string, a closed object, and a case-insensitive pattern. The witness runs its generated validator and checks the inferred type against an independently declared TypeScript shape.
 
-The contract also supports booleans, finite numbers, integers, scalar literals, string enums, and lists. Numeric and list bounds are inclusive. Integers follow JavaScript's finite integral representation without a GraphQL 32-bit or JavaScript safe-integer cap. String-length constraints count Unicode code points and can be combined with an ECMAScript pattern. The OXC parser checks the pattern and flags on a constrained text node before emission.
+The contract also supports booleans, finite numbers, integers, scalar literals, string enums, and lists. Numeric and list bounds are inclusive. Integers follow JavaScript's finite integral representation without a GraphQL 32-bit or JavaScript safe-integer cap. String-length constraints count Unicode code points and can be combined with an ECMAScript pattern. Pass the consumer's ECMAScript validator to `ValidatedPattern::new` to check the exact source and flags before constructing a constrained text node. The example uses Bun's `RegExp` constructor.
 
 The [structured-values example](examples/contract_values.rs) projects the published Footprint Configuration Names payload and exercises additional constraints on synthetic values. Its witness checks the generated type and compares the Zod validator against the published JSON Schema with AJV. See the wider [compound-constraint follow-up](https://github.com/flyingrobots/wesley-zod/issues/9).
 

@@ -1,6 +1,6 @@
 use wesley_zod::{
     ContractField, ContractLiteral, ContractSchema, FieldPresence, LengthBounds, NumberBounds,
-    NumberKind, ObjectClosure, Pattern, emit_contract_zod,
+    NumberKind, ObjectClosure, Pattern, ValidatedPattern, emit_contract_zod,
 };
 
 #[test]
@@ -46,26 +46,6 @@ fn invalid_constraints_name_the_rejected_rule() {
             "text minimum length exceeds maximum",
         ),
         (
-            ContractSchema::Text {
-                pattern: Some(Pattern {
-                    source: "[",
-                    flags: "u",
-                }),
-                bounds: LengthBounds::default(),
-            },
-            "Invalid ECMAScript text pattern",
-        ),
-        (
-            ContractSchema::Text {
-                pattern: Some(Pattern {
-                    source: "abc",
-                    flags: "gg",
-                }),
-                bounds: LengthBounds::default(),
-            },
-            "Invalid ECMAScript text pattern",
-        ),
-        (
             ContractSchema::Array {
                 element: &ContractSchema::String,
                 bounds: LengthBounds {
@@ -99,12 +79,33 @@ fn invalid_constraints_name_the_rejected_rule() {
 }
 
 #[test]
-fn accepts_constructor_pattern_values_without_literal_delimiters() {
-    for source in ["", "/", "\n", r"\p{Letter}"] {
-        let schema = ContractSchema::Text {
-            pattern: Some(Pattern { source, flags: "u" }),
-            bounds: LengthBounds::default(),
-        };
-        assert!(emit_contract_zod("Valid", &schema).is_ok(), "{source:?}");
-    }
+fn pattern_validation_uses_the_exact_source_flags_and_diagnostic() {
+    let pattern = Pattern {
+        source: r"\p{Letter}",
+        flags: "ui",
+    };
+    let checked = ValidatedPattern::new(pattern, |value| {
+        assert_eq!(value.source, pattern.source);
+        assert_eq!(value.flags, pattern.flags);
+        Ok(())
+    })
+    .and_then(|checked| {
+        emit_contract_zod(
+            "Valid",
+            &ContractSchema::Text {
+                pattern: Some(checked),
+                bounds: LengthBounds::default(),
+            },
+        )
+    });
+    assert!(
+        checked
+            .as_ref()
+            .is_ok_and(|output| output.contains(r#"globalThis.RegExp("\\p{Letter}", "ui")"#)),
+        "{checked:?}"
+    );
+
+    let refused =
+        ValidatedPattern::new(pattern, |_| Err("runtime rejects this pattern".to_owned()));
+    assert!(refused.is_err_and(|error| error.to_string().contains("runtime rejects this pattern")));
 }
