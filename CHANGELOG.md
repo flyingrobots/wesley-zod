@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- Emit Zod 4 validators from normalized consumer contracts with independent presence and nullability, object closure, and ECMAScript pattern flags (flyingrobots/wesley-zod#6).
+
 - Emit deterministically printed Zod 4 schemas from the published Wesley L1 IR, with strict type checks against Wesley’s TypeScript target and a pinned School playback (flyingrobots/wesley-zod#1).
 
 - The status of this target against Parley's plan: nothing is required from it, and it will build on wesley-typescript's swc syntax crate.

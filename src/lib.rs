@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs, clippy::print_stdout, clippy::print_stderr, clippy::exit)]
 
-//! Emit structural Zod 4 validators from published Wesley L1 IR.
+//! Emit Zod 4 validators from published Wesley L1 IR or normalized consumer contracts.
 
+mod contract;
 #[cfg(test)]
 mod field_witness;
 mod syntax;
@@ -17,13 +18,17 @@ use wesley_ir::{Field, TypeDefinition, TypeKind, TypeReference, WesleyIR};
 
 use crate::syntax::Syntax;
 
-/// Why an IR document could not be emitted.
+pub use contract::{
+    ContractField, ContractSchema, FieldPresence, ObjectClosure, Pattern, emit_contract_zod,
+};
+
+/// Why a schema could not be emitted.
 #[derive(Debug, thiserror::Error)]
 pub enum EmitError {
     /// The wire version is outside this target's supported range.
     #[error("Unsupported Wesley IR schema version: {0}")]
     UnsupportedVersion(String),
-    /// The IR includes an unusable or ambiguous declaration or field.
+    /// The schema includes an unusable or ambiguous declaration or field.
     #[error("{0}")]
     InvalidSchema(String),
 }

@@ -76,7 +76,7 @@ impl<'a> Syntax<'a> {
         Expression::new_identifier(SPAN, self.ident(name), &self.ast)
     }
 
-    pub(crate) fn imports(&self, types_module: &str) -> [Statement<'a>; 2] {
+    pub(crate) fn zod_import(&self) -> Statement<'a> {
         let zod = ImportDeclarationSpecifier::new_import_specifier(
             SPAN,
             ModuleExportName::new_identifier_name(SPAN, self.ident("z"), &self.ast),
@@ -84,21 +84,25 @@ impl<'a> Syntax<'a> {
             ImportOrExportKind::Value,
             &self.ast,
         );
+        Statement::new_import_declaration(
+            SPAN,
+            Some(self.collect([zod])),
+            self.text("zod"),
+            None,
+            None,
+            ImportOrExportKind::Value,
+            &self.ast,
+        )
+    }
+
+    pub(crate) fn imports(&self, types_module: &str) -> [Statement<'a>; 2] {
         let types = ImportDeclarationSpecifier::new_import_namespace_specifier(
             SPAN,
             self.binding(TYPES),
             &self.ast,
         );
         [
-            Statement::new_import_declaration(
-                SPAN,
-                Some(self.collect([zod])),
-                self.text("zod"),
-                None,
-                None,
-                ImportOrExportKind::Value,
-                &self.ast,
-            ),
+            self.zod_import(),
             Statement::new_import_declaration(
                 SPAN,
                 Some(self.collect([types])),
@@ -144,6 +148,15 @@ impl<'a> Syntax<'a> {
         self.call(receiver, name, [])
     }
 
+    pub(crate) fn string_matching(&self, source: &str, flags: &str) -> Expression<'a> {
+        let pattern = self.call(
+            self.identifier("globalThis"),
+            "RegExp",
+            [self.string(source), self.string(flags)],
+        );
+        self.call(self.zod("string", []), "regex", [pattern])
+    }
+
     pub(crate) fn array(&self, values: impl IntoIterator<Item = Expression<'a>>) -> Expression<'a> {
         Expression::new_array_expression(
             SPAN,
@@ -158,6 +171,15 @@ impl<'a> Syntax<'a> {
 
     pub(crate) fn property(&self, name: &str, value: Expression<'a>) -> ObjectPropertyKind<'a> {
         let key = PropertyKey::new_static_identifier(SPAN, self.ident(name), &self.ast);
+        ObjectPropertyKind::new_object_property(SPAN, key, value, false, &self.ast)
+    }
+
+    pub(crate) fn literal_property(
+        &self,
+        name: &str,
+        value: Expression<'a>,
+    ) -> ObjectPropertyKind<'a> {
+        let key = PropertyKey::from(self.string(name));
         ObjectPropertyKind::new_object_property(SPAN, key, value, false, &self.ast)
     }
 
