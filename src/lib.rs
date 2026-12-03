@@ -3,6 +3,8 @@
 
 //! Emit structural Zod 4 validators from published Wesley L1 IR.
 
+#[cfg(test)]
+mod field_witness;
 mod syntax;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -100,6 +102,8 @@ pub fn emit_zod(ir: &WesleyIR, types_module: &str) -> Result<String, EmitError> 
 
 struct Schema<'ir> {
     types: BTreeMap<&'ir str, &'ir TypeDefinition>,
+    #[cfg(test)]
+    field_expansions: std::cell::Cell<usize>,
 }
 
 impl<'ir> Schema<'ir> {
@@ -125,7 +129,11 @@ impl<'ir> Schema<'ir> {
                 return Err(invalid(format!("Duplicate IR type {name:?}")));
             }
         }
-        Ok(Self { types })
+        Ok(Self {
+            types,
+            #[cfg(test)]
+            field_expansions: std::cell::Cell::new(0),
+        })
     }
 
     fn expression<'a>(
@@ -180,6 +188,8 @@ impl<'ir> Schema<'ir> {
                 "Cyclic interface implementation at {name:?}"
             )));
         }
+        #[cfg(test)]
+        self.field_expansions.set(self.field_expansions.get() + 1);
         let mut fields = BTreeMap::new();
         for parent in &definition.implements {
             let inherited = self

@@ -12,6 +12,14 @@ check() {
   "$compiler" --strict --noEmit --module NodeNext --moduleResolution NodeNext --target ES2022 "$@"
 }
 
+if [[ -c /dev/full ]]; then
+  printf '%s\n' 'type Query { id: ID }' > "$case_dir/small.graphql"
+  if "$reference" ir "$case_dir/small.graphql" > /dev/full 2> "$case_dir/reference-output.log"; then
+    echo "The reference lowerer accepted an unwritable IR output" >&2
+    exit 1
+  fi
+fi
+
 cp tests/model.witness.ts "$case_dir/"
 "$reference" typescript tests/fixtures/model.json > "$case_dir/model.types.ts"
 "$generator" --types-module ./model.types.js < tests/fixtures/model.json > "$case_dir/model.zod.ts"
