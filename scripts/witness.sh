@@ -36,6 +36,13 @@ grep -F "Type 'false' does not satisfy the constraint 'true'" "$case_dir/mutatio
 cp tests/structure.witness.ts "$case_dir/"
 check "$case_dir/structure.zod.ts"
 bun "$case_dir/structure.witness.ts"
+cp "$case_dir/structure.zod.ts" "$case_dir/mutation/"
+sed 's/Payload = unknown/Payload = any/' "$case_dir/structure.types.ts" > "$case_dir/mutation/structure.types.ts"
+if check "$case_dir/mutation/structure.zod.ts" > "$case_dir/mutation/any.log" 2>&1; then
+  echo "Strict TypeScript accepted an any alias in place of the inferred unknown type" >&2
+  exit 1
+fi
+grep -F "Type 'false' does not satisfy the constraint 'true'" "$case_dir/mutation/any.log"
 
 "$reference" ir tests/fixtures/reserved.graphql > "$case_dir/reserved.ir.json"
 "$reference" typescript "$case_dir/reserved.ir.json" > "$case_dir/reserved.types.ts"

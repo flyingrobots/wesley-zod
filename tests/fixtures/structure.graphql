@@ -9,6 +9,8 @@ type Box implements Item {
   label: String!
   payload: Payload!
   matrix: [[Int]!]!
+  opaqueMatrix: [[Payload!]!]!
+  nullable: Payload
 }
 
 type Chain {
@@ -26,4 +28,21 @@ union Unkeyed = Box | Chain
 input Search {
   text: String
   filters: [[String!]!]
+}
+
+enum FirstTag { first }
+enum SecondTag { second }
+
+type FirstMember {
+  kind: FirstTag!
+  constructor: Payload!
+}
+type SecondMember {
+  kind: SecondTag!
+}
+
+union OwnFields = FirstMember | SecondMember
+
+type Query {
+  box: Box!
 }
