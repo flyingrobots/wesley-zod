@@ -11,9 +11,9 @@ use crate::{EmitError, graphql_name, invalid, nullable};
 /// An ECMAScript regular expression supplied by the consumer.
 #[derive(Clone, Copy, Debug)]
 pub struct Pattern<'a> {
-    /// The source passed to the RegExp constructor, without literal delimiters.
+    /// The source passed to the `RegExp` constructor, without literal delimiters.
     pub source: &'a str,
-    /// The RegExp flags, or an empty string.
+    /// The `RegExp` flags, or an empty string.
     pub flags: &'a str,
 }
 
