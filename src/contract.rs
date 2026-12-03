@@ -266,7 +266,9 @@ pub fn emit_contract_document_zod<'contract>(
     let mut emitter = ContractEmitter::new(&syntax, definitions)?;
     let value = emitter.expression(schema)?;
     for definition in definitions {
-        emitter.reference(definition.name)?;
+        if !emitter.references.contains_key(definition.name) {
+            emitter.reference(definition.name)?;
+        }
     }
 
     let mut body = syntax.vector();
@@ -318,7 +320,7 @@ struct ContractEmitter<'ast, 'syntax, 'contract> {
 }
 
 struct ResolvedReference {
-    binding: String,
+    binding: Option<String>,
     accepts_null: bool,
 }
 
@@ -363,34 +365,45 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
         })
     }
 
-    fn reference(&mut self, name: &'contract str) -> Result<Expression<'ast>, EmitError> {
+    fn definition(&self, name: &str) -> Result<ContractSchema<'contract>, EmitError> {
         if !graphql_name(name) {
             return Err(invalid(format!("Invalid contract reference {name:?}")));
         }
-        if let Some(reference) = self.references.get(name) {
-            return Ok(self.syntax.identifier(&reference.binding));
-        }
-        let schema = self
-            .definitions
+        self.definitions
             .get(name)
             .copied()
-            .ok_or_else(|| invalid(format!("Unknown contract reference {name:?}")))?;
+            .ok_or_else(|| invalid(format!("Unknown contract reference {name:?}")))
+    }
+
+    fn enter_reference(&mut self, name: &'contract str) -> Result<(), EmitError> {
         if !self.visiting.insert(name) {
             return Err(invalid(format!("Recursive contract reference {name:?}")));
         }
+        Ok(())
+    }
+
+    fn reference(&mut self, name: &'contract str) -> Result<String, EmitError> {
+        if let Some(binding) = self
+            .references
+            .get(name)
+            .and_then(|value| value.binding.as_ref())
+        {
+            return Ok(binding.clone());
+        }
+        let schema = self.definition(name)?;
+        self.enter_reference(name)?;
         let value = self.expression(&schema)?;
         self.visiting.remove(name);
         let accepts_null = self.accepts_null(&schema);
         let binding = self.declare("$reference", value);
-        let identifier = self.syntax.identifier(&binding);
         self.references.insert(
             name,
             ResolvedReference {
-                binding,
+                binding: Some(binding.clone()),
                 accepts_null,
             },
         );
-        Ok(identifier)
+        Ok(binding)
     }
 
     fn declare(&mut self, prefix: &str, value: Expression<'ast>) -> String {
@@ -451,7 +464,7 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
             }
             ContractSchema::Reference(name) => {
                 self.support.insert(RuntimeSupport::Preserve);
-                self.reference(name)
+                Ok(syntax.identifier(&self.reference(name)?))
             }
             ContractSchema::Nullable(inner) => Ok(nullable(syntax, self.expression(inner)?, true)),
             ContractSchema::Object { fields, closure } => self.object(fields, *closure),
@@ -598,32 +611,51 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
             return Err(invalid("Empty contract conjunction".to_owned()));
         }
         for shape in shapes {
-            let expression = match shape {
+            match shape {
                 ContractSchema::AllOf(members) => {
                     self.conjuncts(members, visited, branches)?;
-                    continue;
                 }
                 ContractSchema::Reference(name) => {
+                    if self.visiting.contains(name) {
+                        return Err(invalid(format!("Recursive contract reference {name:?}")));
+                    }
                     if !visited.insert(name) {
                         continue;
                     }
-                    let reference = self.reference(name)?;
-                    match self.definitions.get(name).copied() {
-                        Some(ContractSchema::AllOf(members)) => {
-                            self.conjuncts(members, visited, branches)?;
-                            continue;
-                        }
-                        Some(alias @ ContractSchema::Reference(_)) => {
-                            self.conjuncts(&[alias], visited, branches)?;
-                            continue;
-                        }
-                        _ => reference,
-                    }
+                    self.conjunct_reference(name, visited, branches)?;
                 }
-                _ => self.expression(shape)?,
-            };
-            branches.push(self.declare("$conjunct", expression));
+                _ => {
+                    let expression = self.expression(shape)?;
+                    branches.push(self.declare("$conjunct", expression));
+                }
+            }
         }
+        Ok(())
+    }
+
+    fn conjunct_reference(
+        &mut self,
+        name: &'contract str,
+        visited: &mut BTreeSet<&'contract str>,
+        branches: &mut Vec<String>,
+    ) -> Result<(), EmitError> {
+        let schema = self.definition(name)?;
+        let members = match &schema {
+            ContractSchema::AllOf(members) => *members,
+            ContractSchema::Reference(_) => std::slice::from_ref(&schema),
+            _ => {
+                branches.push(self.reference(name)?);
+                return Ok(());
+            }
+        };
+        self.enter_reference(name)?;
+        self.conjuncts(members, visited, branches)?;
+        self.visiting.remove(name);
+        let accepts_null = self.accepts_null(&schema);
+        self.references.entry(name).or_insert(ResolvedReference {
+            binding: None,
+            accepts_null,
+        });
         Ok(())
     }
 

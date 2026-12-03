@@ -70,6 +70,8 @@ check "$case_dir/compound-contract.witness.ts"
 bun "$case_dir/compound-contract.witness.ts"
 "$repo/target/debug/examples/compound_contract" open > "$case_dir/open-reference.zod.ts"
 "$repo/target/debug/examples/compound_contract" shared > "$case_dir/shared-reference.zod.ts"
+test "$(grep -Fc "\$reference0" "$case_dir/shared-reference.zod.ts")" -eq 2
+"$repo/target/debug/examples/compound_contract" mixed > "$case_dir/mixed-reference.zod.ts"
 cp tests/reference-contract.witness.ts "$case_dir/"
 check "$case_dir/reference-contract.witness.ts"
 bun "$case_dir/reference-contract.witness.ts"

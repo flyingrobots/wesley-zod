@@ -258,6 +258,11 @@ const SHARED_BRANCHES: [ContractDefinition<'static>; 4] = [
         schema: Shape::AllOf(&[Shape::Reference("Repeated"), Shape::String]),
     },
 ];
+const SHARED: Shape<'static> = Shape::AllOf(&[Shape::Reference("Left"), Shape::Reference("Right")]);
+const MIXED: Shape<'static> = closed(&[
+    required("flattened", SHARED),
+    required("standalone", Shape::Reference("Repeated")),
+]);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     const CHECKER: Option<&str> = Some("./contract-formats.js");
@@ -268,12 +273,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &[OPEN_REFERENCE],
             None,
         )?,
-        Some("shared") => emit_contract_document_zod(
-            "SharedContract",
-            &Shape::AllOf(&[Shape::Reference("Left"), Shape::Reference("Right")]),
-            &SHARED_BRANCHES,
-            CHECKER,
-        )?,
+        Some("shared") => {
+            emit_contract_document_zod("SharedContract", &SHARED, &SHARED_BRANCHES, CHECKER)?
+        }
+        Some("mixed") => {
+            emit_contract_document_zod("MixedContract", &MIXED, &SHARED_BRANCHES, CHECKER)?
+        }
         _ => emit_contract_document_zod("CompoundContract", &DOCUMENT, &DEFINITIONS, CHECKER)?,
     };
     let mut stdout = io::stdout().lock();

@@ -2,7 +2,7 @@ use wesley_zod::{ContractDefinition, ContractFormat, ContractSchema, emit_contra
 
 #[test]
 fn rejects_missing_ambiguous_unsupported_or_recursive_references() {
-    let cases: [(&str, ContractSchema<'_>, &[ContractDefinition<'_>], &str); 5] = [
+    let cases: [(&str, ContractSchema<'_>, &[ContractDefinition<'_>], &str); 6] = [
         (
             "Valid",
             ContractSchema::Reference("missing"),
@@ -46,6 +46,24 @@ fn rejects_missing_ambiguous_unsupported_or_recursive_references() {
                 ContractDefinition {
                     name: "first",
                     schema: ContractSchema::Reference("second"),
+                },
+                ContractDefinition {
+                    name: "second",
+                    schema: ContractSchema::Reference("first"),
+                },
+            ],
+            "Recursive contract reference \"first\"",
+        ),
+        (
+            "Valid",
+            ContractSchema::AllOf(&[ContractSchema::Reference("first")]),
+            &[
+                ContractDefinition {
+                    name: "first",
+                    schema: ContractSchema::AllOf(&[
+                        ContractSchema::String,
+                        ContractSchema::Reference("second"),
+                    ]),
                 },
                 ContractDefinition {
                     name: "second",
