@@ -180,6 +180,8 @@ pub struct ContractDefinition<'a> {
 /// A normalized contract shape that the Zod target can emit.
 #[derive(Clone, Copy, Debug)]
 pub enum ContractSchema<'a> {
+    /// An unrestricted value, emitted with Zod's unknown type.
+    Unknown,
     /// An unconstrained string.
     String,
     /// A string checked with the supplied ECMAScript regular expression.
@@ -377,7 +379,7 @@ struct ContractEmitter<'ast, 'syntax, 'contract> {
     visiting: BTreeSet<&'contract str>,
     references: BTreeMap<&'contract str, Option<String>>,
     recursive: BTreeMap<&'contract str, RecursiveBinding>,
-    accepts_null: BTreeMap<&'contract str, bool>,
+    reference_facts: BTreeMap<&'contract str, references::ReferenceFacts>,
     declarations: Vec<Statement<'ast>>,
     support: BTreeSet<RuntimeSupport>,
 }
@@ -418,10 +420,7 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
                 )));
             }
         }
-        let references::ReferencePlan {
-            recursive,
-            accepts_null,
-        } = references::plan(&definitions)?;
+        let references::ReferencePlan { recursive, facts } = references::plan(&definitions)?;
         let recursive = recursive
             .into_iter()
             .enumerate()
@@ -441,7 +440,7 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
             visiting: BTreeSet::new(),
             references: BTreeMap::new(),
             recursive,
-            accepts_null,
+            reference_facts: facts,
             declarations: Vec::new(),
             support: BTreeSet::new(),
         })
@@ -493,6 +492,7 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
     ) -> Result<Expression<'ast>, EmitError> {
         let syntax = self.syntax;
         match schema {
+            ContractSchema::Unknown => Ok(syntax.zod("unknown", [])),
             ContractSchema::String => Ok(syntax.zod("string", [])),
             ContractSchema::StringMatching(pattern) => {
                 Ok(syntax.string_matching(pattern.source, pattern.flags))
@@ -562,13 +562,24 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
                 )));
             }
             let expression = self.expression(&field.schema)?;
-            if references::accepts_null(&field.schema, &self.accepts_null) {
-                return Err(invalid(format!(
-                    "Use the nullable setting on field {:?}",
-                    field.name
-                )));
-            }
-            let value = nullable(syntax, expression, field.nullable);
+            let value = if references::is_unrestricted(&field.schema, &self.reference_facts) {
+                if field.nullable {
+                    expression
+                } else {
+                    self.support.insert(RuntimeSupport::Preserve);
+                    let is_null =
+                        syntax.schema_matches(syntax.zod("null", []), syntax.identifier("value"));
+                    syntax.preserve_value(expression, syntax.not_rule(is_null))
+                }
+            } else {
+                if references::accepts_null(&field.schema, &self.reference_facts) {
+                    return Err(invalid(format!(
+                        "Use the nullable setting on field {:?}",
+                        field.name
+                    )));
+                }
+                nullable(syntax, expression, field.nullable)
+            };
             let value = if field.presence == FieldPresence::Optional {
                 syntax.method(value, "optional")
             } else {

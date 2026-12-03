@@ -35,40 +35,68 @@ const fn list(element: &'static Shape<'static>) -> Shape<'static> {
     }
 }
 
-const DEFINITIONS: [ContractDefinition<'static>; 2] = [
-    ContractDefinition {
-        name: "Value",
-        schema: Shape::OneOf(&[
-            closed(&[
-                required("kind", literal("value")),
-                required("value", Shape::String),
-            ]),
-            closed(&[
-                required("kind", literal("mapping")),
-                required("entries", list(&Shape::Reference("Entry"))),
-            ]),
-            closed(&[
-                required("kind", literal("sequence")),
-                required("items", list(&Shape::Reference("Value"))),
-            ]),
-        ]),
+const MAPPING: Shape<'static> = closed(&[
+    required("kind", literal("mapping")),
+    required("entries", list(&Shape::Reference("Entry"))),
+]);
+const SEQUENCE: Shape<'static> = closed(&[
+    required("kind", literal("sequence")),
+    required("items", list(&Shape::Reference("Value"))),
+]);
+const ENTRY: ContractDefinition<'static> = ContractDefinition {
+    name: "Entry",
+    schema: closed(&[
+        required("key", Shape::String),
+        required("value", Shape::Reference("Value")),
+    ]),
+};
+const STRING_VALUE: Shape<'static> = closed(&[
+    required("kind", literal("value")),
+    required("value", Shape::String),
+]);
+const UNRESTRICTED_VALUE: Shape<'static> = closed(&[
+    required("kind", literal("value")),
+    ContractField {
+        nullable: true,
+        ..required("value", Shape::Reference("Unrestricted"))
     },
-    ContractDefinition {
-        name: "Entry",
-        schema: closed(&[
-            required("key", Shape::String),
-            required("value", Shape::Reference("Value")),
-        ]),
-    },
-];
+]);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let unrestricted = std::env::args().nth(1).as_deref() == Some("unrestricted");
+    let shapes = [
+        if unrestricted {
+            UNRESTRICTED_VALUE
+        } else {
+            STRING_VALUE
+        },
+        MAPPING,
+        SEQUENCE,
+    ];
+    let mut definitions = vec![
+        ContractDefinition {
+            name: "Value",
+            schema: Shape::OneOf(&shapes),
+        },
+        ENTRY,
+    ];
+    if unrestricted {
+        definitions.push(ContractDefinition {
+            name: "Unrestricted",
+            schema: Shape::Unknown,
+        });
+    }
+    let types = if unrestricted {
+        "./recursive-unrestricted.types.js"
+    } else {
+        "./recursive-contract.types.js"
+    };
     let output = emit_contract_document_zod_with_types(
         "ConfigValue",
         &Shape::Reference("Value"),
-        &DEFINITIONS,
+        &definitions,
         None,
-        "./recursive-contract.types.js",
+        types,
     )?;
     let mut stdout = io::stdout().lock();
     stdout.write_all(output.as_bytes())?;

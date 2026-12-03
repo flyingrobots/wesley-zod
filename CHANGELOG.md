@@ -6,6 +6,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- Emit unrestricted values in normalized contracts while preserving the containing
+  object's field presence, nullability, and closure (flyingrobots/wesley-zod#12).
+
 - Emit guarded recursive normalized Zod shapes with lazy references and checks against an independent TypeScript module (flyingrobots/wesley-zod#13).
 
 - Emit compound normalized Zod contracts with check-only predicates, local named references, JSON-value uniqueness, and consumer-selected URI and date-time validation (flyingrobots/wesley-zod#9).

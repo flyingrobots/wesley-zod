@@ -7,7 +7,12 @@ type Edges<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
 
 pub(super) struct ReferencePlan<'a> {
     pub(super) recursive: BTreeSet<&'a str>,
-    pub(super) accepts_null: BTreeMap<&'a str, bool>,
+    pub(super) facts: BTreeMap<&'a str, ReferenceFacts>,
+}
+
+pub(super) struct ReferenceFacts {
+    accepts_null: bool,
+    unrestricted: bool,
 }
 
 pub(super) fn plan<'a>(
@@ -35,20 +40,14 @@ pub(super) fn plan<'a>(
         all.insert(name, refs.into_keys().collect());
     }
 
-    let mut accepts_null = BTreeMap::new();
+    let mut facts = BTreeMap::new();
     let mut active = BTreeSet::new();
     for &name in definitions.keys() {
-        resolve_null(
-            name,
-            &same_value,
-            definitions,
-            &mut active,
-            &mut accepts_null,
-        )?;
+        resolve_facts(name, &same_value, definitions, &mut active, &mut facts)?;
     }
     Ok(ReferencePlan {
         recursive: recursive_names(&all),
-        accepts_null,
+        facts,
     })
 }
 
@@ -115,12 +114,12 @@ fn predicate_refs<'a>(
     }
 }
 
-fn resolve_null<'a>(
+fn resolve_facts<'a>(
     name: &'a str,
     same_value: &Edges<'a>,
     definitions: &BTreeMap<&'a str, ContractSchema<'a>>,
     active: &mut BTreeSet<&'a str>,
-    known: &mut BTreeMap<&'a str, bool>,
+    known: &mut BTreeMap<&'a str, ReferenceFacts>,
 ) -> Result<(), EmitError> {
     if known.contains_key(name) {
         return Ok(());
@@ -132,21 +131,39 @@ fn resolve_null<'a>(
     }
     if let Some(edges) = same_value.get(name) {
         for &target in edges {
-            resolve_null(target, same_value, definitions, active, known)?;
+            resolve_facts(target, same_value, definitions, active, known)?;
         }
     }
     let schema = definitions
         .get(name)
         .ok_or_else(|| invalid(format!("Unknown contract reference {name:?}")))?;
-    known.insert(name, accepts_null(schema, known));
+    let facts = ReferenceFacts {
+        accepts_null: accepts_null(schema, known),
+        unrestricted: is_unrestricted(schema, known),
+    };
+    known.insert(name, facts);
     active.remove(name);
     Ok(())
 }
 
-pub(super) fn accepts_null(schema: &ContractSchema<'_>, known: &BTreeMap<&str, bool>) -> bool {
+pub(super) fn is_unrestricted(
+    schema: &ContractSchema<'_>,
+    known: &BTreeMap<&str, ReferenceFacts>,
+) -> bool {
     match schema {
-        ContractSchema::Nullable(_) => true,
-        ContractSchema::Reference(name) => known.get(name).copied().unwrap_or(false),
+        ContractSchema::Unknown => true,
+        ContractSchema::Reference(name) => known.get(name).is_some_and(|facts| facts.unrestricted),
+        _ => false,
+    }
+}
+
+pub(super) fn accepts_null(
+    schema: &ContractSchema<'_>,
+    known: &BTreeMap<&str, ReferenceFacts>,
+) -> bool {
+    match schema {
+        ContractSchema::Unknown | ContractSchema::Nullable(_) => true,
+        ContractSchema::Reference(name) => known.get(name).is_some_and(|facts| facts.accepts_null),
         ContractSchema::AnyOf(items) => items.iter().any(|item| accepts_null(item, known)),
         ContractSchema::OneOf(items) => {
             items
@@ -164,7 +181,10 @@ pub(super) fn accepts_null(schema: &ContractSchema<'_>, known: &BTreeMap<&str, b
     }
 }
 
-fn predicate_accepts_null(predicate: &ContractPredicate<'_>, known: &BTreeMap<&str, bool>) -> bool {
+fn predicate_accepts_null(
+    predicate: &ContractPredicate<'_>,
+    known: &BTreeMap<&str, ReferenceFacts>,
+) -> bool {
     match predicate {
         ContractPredicate::Schema(schema) => accepts_null(schema, known),
         ContractPredicate::All(rules) => {
