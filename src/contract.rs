@@ -40,7 +40,7 @@ pub enum ObjectClosure {
 pub struct ContractField<'a> {
     /// The property name as it appears in the input object.
     pub name: &'a str,
-    /// The schema for the field's non-null value.
+    /// The schema for the field's non-null value. Set `nullable` for null at the field itself.
     pub schema: ContractSchema<'a>,
     /// Whether absent input is permitted.
     pub presence: FieldPresence,
@@ -120,7 +120,7 @@ pub enum ContractSchema<'a> {
         /// The allowed number of elements.
         bounds: LengthBounds,
     },
-    /// The inner value or an explicit null.
+    /// The inner value or an explicit null outside a field's presence and nullability settings.
     Nullable(&'a ContractSchema<'a>),
     /// An object with consumer-defined field semantics.
     Object {
@@ -139,7 +139,8 @@ pub enum ContractSchema<'a> {
 /// # Errors
 ///
 /// Returns an error for a name outside the ASCII identifier form, a duplicate field,
-/// or the unsupported `__proto__` property.
+/// the unsupported `__proto__` property, a nullable wrapper directly on a field's schema,
+/// or invalid enum values, numeric literals, or bounds.
 pub fn emit_contract_zod(name: &str, schema: &ContractSchema<'_>) -> Result<String, EmitError> {
     if !graphql_name(name) {
         return Err(invalid(format!("Invalid contract export name {name:?}")));
@@ -149,7 +150,7 @@ pub fn emit_contract_zod(name: &str, schema: &ContractSchema<'_>) -> Result<Stri
     let value = expression(&syntax, schema)?;
     let mut body = syntax.vector();
     body.push(syntax.zod_import());
-    if matches!(schema, ContractSchema::Object { .. }) {
+    if needs_own_fields(schema) {
         body.push(syntax.contract_own_fields());
     }
     body.push(syntax.constant("$contract", value));
@@ -166,15 +167,24 @@ fn expression<'a>(
         ContractSchema::StringMatching(pattern) => {
             Ok(syntax.string_matching(pattern.source, pattern.flags))
         }
-        ContractSchema::Text { .. }
-        | ContractSchema::Boolean
-        | ContractSchema::Number { .. }
-        | ContractSchema::Literal(_)
-        | ContractSchema::Enum(_)
-        | ContractSchema::Array { .. }
-        | ContractSchema::Nullable(_) => Err(invalid(
-            "Structured contract values are unavailable".to_owned(),
-        )),
+        ContractSchema::Text { pattern, bounds } => {
+            validate_lengths("text", *bounds)?;
+            Ok(syntax.contract_text(*pattern, *bounds))
+        }
+        ContractSchema::Boolean => Ok(syntax.zod("boolean", [])),
+        ContractSchema::Number { kind, bounds } => {
+            validate_number_bounds(*bounds)?;
+            Ok(syntax.contract_number(*kind, *bounds))
+        }
+        ContractSchema::Literal(literal) => {
+            Ok(syntax.zod("literal", [literal_value(syntax, *literal)?]))
+        }
+        ContractSchema::Enum(values) => enum_expression(syntax, values),
+        ContractSchema::Array { element, bounds } => {
+            validate_lengths("array", *bounds)?;
+            Ok(syntax.contract_array(expression(syntax, element)?, *bounds))
+        }
+        ContractSchema::Nullable(inner) => Ok(nullable(syntax, expression(syntax, inner)?, true)),
         ContractSchema::Object { fields, closure } => {
             let mut names = BTreeSet::new();
             let mut properties = syntax.vector();
@@ -182,6 +192,12 @@ fn expression<'a>(
                 if field.name == "__proto__" || !names.insert(field.name) {
                     return Err(invalid(format!(
                         "Invalid or duplicate field {:?}",
+                        field.name
+                    )));
+                }
+                if matches!(field.schema, ContractSchema::Nullable(_)) {
+                    return Err(invalid(format!(
+                        "Use the nullable setting on field {:?}",
                         field.name
                     )));
                 }
@@ -200,4 +216,68 @@ fn expression<'a>(
             Ok(syntax.own_object(syntax.zod(method, [syntax.object(properties)])))
         }
     }
+}
+
+fn needs_own_fields(schema: &ContractSchema<'_>) -> bool {
+    match schema {
+        ContractSchema::Object { .. } => true,
+        ContractSchema::Array { element, .. } | ContractSchema::Nullable(element) => {
+            needs_own_fields(element)
+        }
+        _ => false,
+    }
+}
+
+fn literal_value<'a>(
+    syntax: &Syntax<'a>,
+    literal: ContractLiteral<'_>,
+) -> Result<Expression<'a>, EmitError> {
+    match literal {
+        ContractLiteral::String(value) => Ok(syntax.string(value)),
+        ContractLiteral::Boolean(value) => Ok(syntax.boolean_value(value)),
+        ContractLiteral::Number(value) if value.is_finite() => Ok(syntax.numeric_value(value)),
+        ContractLiteral::Number(_) => Err(invalid("numeric literal must be finite".to_owned())),
+    }
+}
+
+fn enum_expression<'a>(syntax: &Syntax<'a>, values: &[&str]) -> Result<Expression<'a>, EmitError> {
+    if values.is_empty() {
+        return Err(invalid("enum must contain a value".to_owned()));
+    }
+    let mut distinct = BTreeSet::new();
+    for value in values {
+        if !distinct.insert(*value) {
+            return Err(invalid(format!("duplicate enum value {value:?}")));
+        }
+    }
+    Ok(syntax.zod(
+        "enum",
+        [syntax.array(values.iter().map(|value| syntax.string(value)))],
+    ))
+}
+
+fn validate_lengths(kind: &str, bounds: LengthBounds) -> Result<(), EmitError> {
+    if let (Some(minimum), Some(maximum)) = (bounds.minimum, bounds.maximum)
+        && minimum > maximum
+    {
+        return Err(invalid(format!("{kind} minimum length exceeds maximum")));
+    }
+    Ok(())
+}
+
+fn validate_number_bounds(bounds: NumberBounds) -> Result<(), EmitError> {
+    if bounds
+        .minimum
+        .into_iter()
+        .chain(bounds.maximum)
+        .any(|value| !value.is_finite())
+    {
+        return Err(invalid("number bounds must be finite".to_owned()));
+    }
+    if let (Some(minimum), Some(maximum)) = (bounds.minimum, bounds.maximum)
+        && minimum > maximum
+    {
+        return Err(invalid("number minimum exceeds maximum".to_owned()));
+    }
+    Ok(())
 }

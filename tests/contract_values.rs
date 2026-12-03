@@ -1,5 +1,6 @@
 use wesley_zod::{
-    ContractLiteral, ContractSchema, LengthBounds, NumberBounds, NumberKind, emit_contract_zod,
+    ContractField, ContractLiteral, ContractSchema, FieldPresence, LengthBounds, NumberBounds,
+    NumberKind, ObjectClosure, emit_contract_zod,
 };
 
 #[test]
@@ -54,8 +55,25 @@ fn invalid_constraints_name_the_rejected_rule() {
             },
             "array minimum length exceeds maximum",
         ),
+        (
+            ContractSchema::Object {
+                fields: &[ContractField {
+                    name: "status",
+                    schema: ContractSchema::Nullable(&ContractSchema::String),
+                    presence: FieldPresence::Required,
+                    nullable: false,
+                }],
+                closure: ObjectClosure::Closed,
+            },
+            "Use the nullable setting on field \"status\"",
+        ),
     ] {
-        let error = emit_contract_zod("Invalid", &schema).expect_err("invalid contract refused");
-        assert!(error.to_string().contains(expected), "{error}");
+        let result = emit_contract_zod("Invalid", &schema);
+        assert!(
+            result
+                .as_ref()
+                .is_err_and(|error| error.to_string().contains(expected)),
+            "{result:?}"
+        );
     }
 }

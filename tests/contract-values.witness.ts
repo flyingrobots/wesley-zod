@@ -1,4 +1,4 @@
-import Ajv2020 from "ajv/dist/2020.js";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import type { z } from "zod";
 import { ConfigList } from "./contract-array.zod.js";
 import { ValueControls } from "./contract-controls.zod.js";
