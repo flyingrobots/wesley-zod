@@ -18,6 +18,12 @@ _Listing 1. Generate validators and check both generated files using the pinned 
 
 Import a named schema from `model.zod.ts` to parse a value. The checks compare the emitted declarations at compile time and add no runtime code. The declaration-only path includes root types such as `Query`. Wesley’s operation-aware CLI emits separate operation bindings for those roots. Record validators wrap Zod objects to enforce own fields. Use `.refine` to add validation rules to an exported validator.
 
+## Emit a normalized consumer contract
+
+Use `emit_contract_zod` to render a named Zod validator from a `ContractSchema`. A field specifies presence and nullability independently. An object can keep or reject additional own string properties. String patterns take their ECMAScript source and flags from the consumer.
+
+The [normalized contract example](examples/normalized_contract.rs) shows an optional string, a required nullable string, a closed object, and a case-insensitive pattern. The witness runs its generated validator and checks the inferred type against an independently declared TypeScript shape.
+
 ## Supported IR
 
 The target reads IR 1.0.0 and 1.1.0 through `wesley-ir` 0.4.0-alpha.2 from crates.io. Unsupported wire versions and invalid declarations produce a diagnostic on standard error and exit with status 1. The GraphQL name `await` is refused because the pinned TypeScript emitter generates an invalid top-level type for it. [Upstream issue](https://github.com/flyingrobots/wesley-typescript/issues/9)

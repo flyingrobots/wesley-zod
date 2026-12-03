@@ -76,7 +76,7 @@ impl<'a> Syntax<'a> {
         Expression::new_identifier(SPAN, self.ident(name), &self.ast)
     }
 
-    pub(crate) fn imports(&self, types_module: &str) -> [Statement<'a>; 2] {
+    pub(crate) fn zod_import(&self) -> Statement<'a> {
         let zod = ImportDeclarationSpecifier::new_import_specifier(
             SPAN,
             ModuleExportName::new_identifier_name(SPAN, self.ident("z"), &self.ast),
@@ -84,21 +84,25 @@ impl<'a> Syntax<'a> {
             ImportOrExportKind::Value,
             &self.ast,
         );
+        Statement::new_import_declaration(
+            SPAN,
+            Some(self.collect([zod])),
+            self.text("zod"),
+            None,
+            None,
+            ImportOrExportKind::Value,
+            &self.ast,
+        )
+    }
+
+    pub(crate) fn imports(&self, types_module: &str) -> [Statement<'a>; 2] {
         let types = ImportDeclarationSpecifier::new_import_namespace_specifier(
             SPAN,
             self.binding(TYPES),
             &self.ast,
         );
         [
-            Statement::new_import_declaration(
-                SPAN,
-                Some(self.collect([zod])),
-                self.text("zod"),
-                None,
-                None,
-                ImportOrExportKind::Value,
-                &self.ast,
-            ),
+            self.zod_import(),
             Statement::new_import_declaration(
                 SPAN,
                 Some(self.collect([types])),
@@ -144,6 +148,15 @@ impl<'a> Syntax<'a> {
         self.call(receiver, name, [])
     }
 
+    pub(crate) fn string_matching(&self, source: &str, flags: &str) -> Expression<'a> {
+        let pattern = self.call(
+            self.identifier("globalThis"),
+            "RegExp",
+            [self.string(source), self.string(flags)],
+        );
+        self.call(self.zod("string", []), "regex", [pattern])
+    }
+
     pub(crate) fn array(&self, values: impl IntoIterator<Item = Expression<'a>>) -> Expression<'a> {
         Expression::new_array_expression(
             SPAN,
@@ -158,6 +171,15 @@ impl<'a> Syntax<'a> {
 
     pub(crate) fn property(&self, name: &str, value: Expression<'a>) -> ObjectPropertyKind<'a> {
         let key = PropertyKey::new_static_identifier(SPAN, self.ident(name), &self.ast);
+        ObjectPropertyKind::new_object_property(SPAN, key, value, false, &self.ast)
+    }
+
+    pub(crate) fn literal_property(
+        &self,
+        name: &str,
+        value: Expression<'a>,
+    ) -> ObjectPropertyKind<'a> {
+        let key = PropertyKey::from(self.string(name));
         ObjectPropertyKind::new_object_property(SPAN, key, value, false, &self.ast)
     }
 
@@ -199,6 +221,14 @@ impl<'a> Syntax<'a> {
     }
 
     pub(crate) fn own_fields(&self) -> Statement<'a> {
+        self.own_fields_view(false)
+    }
+
+    pub(crate) fn contract_own_fields(&self) -> Statement<'a> {
+        self.own_fields_view(true)
+    }
+
+    fn own_fields_view(&self, enumerate: bool) -> Statement<'a> {
         let value = || self.identifier("value");
         let null = || Expression::new_null_literal(SPAN, &self.ast);
         let global = |name| self.member(self.identifier("globalThis"), name);
@@ -226,10 +256,36 @@ impl<'a> Syntax<'a> {
             self.identifier("undefined"),
             &self.ast,
         );
-        let traps = self.object(self.collect([
+        let mut traps = self.collect([
             self.property("get", self.arrow(parameters(), get, None)),
             self.property("has", self.arrow(parameters(), has_own(), None)),
-        ]));
+        ]);
+        if enumerate {
+            let names = self.call(global("Object"), "getOwnPropertyNames", [value()]);
+            traps.push(self.property("ownKeys", self.arrow([], names, None)));
+            let descriptor = self.object(self.collect([
+                self.property(
+                    "configurable",
+                    Expression::new_boolean_literal(SPAN, true, &self.ast),
+                ),
+                self.property(
+                    "enumerable",
+                    Expression::new_boolean_literal(SPAN, true, &self.ast),
+                ),
+            ]));
+            let describe = Expression::new_conditional_expression(
+                SPAN,
+                has_own(),
+                descriptor,
+                self.identifier("undefined"),
+                &self.ast,
+            );
+            traps.push(self.property(
+                "getOwnPropertyDescriptor",
+                self.arrow(parameters(), describe, None),
+            ));
+        }
+        let traps = self.object(traps);
         // The read-only view has an empty target so source mutations cannot change its invariants.
         let empty = self.call(global("Object"), "create", [null()]);
         let own = Expression::new_new_expression(

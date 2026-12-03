@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$repo"
-cargo build --locked --bin wesley-zod --example reference
+cargo build --locked --bin wesley-zod --example reference --example normalized_contract
 case_dir=$(mktemp -d "$repo/target/wesley-zod-witness.XXXXXX")
 generator="$repo/target/debug/wesley-zod"
 reference="$repo/target/debug/examples/reference"
@@ -28,6 +28,12 @@ cmp "$case_dir/model.zod.ts" "$case_dir/model.second.ts"
 cmp "$case_dir/model.zod.ts" tests/fixtures/model.zod.ts
 check "$case_dir/model.zod.ts"
 bun "$case_dir/model.witness.ts"
+
+"$repo/target/debug/examples/normalized_contract" > "$case_dir/normalized-contract.zod.ts"
+"$repo/target/debug/examples/normalized_contract" open > "$case_dir/normalized-open.zod.ts"
+cp tests/normalized-contract.witness.ts "$case_dir/"
+check "$case_dir/normalized-contract.witness.ts"
+bun "$case_dir/normalized-contract.witness.ts"
 
 mkdir -- "$case_dir/mutation"
 cp "$case_dir/model.zod.ts" "$case_dir/mutation/"
