@@ -115,7 +115,7 @@ const controlSchema = ajv.compile({
     mode: { const: "clean" },
     exact: { const: -65536 },
     stable: { const: false },
-    text: { type: "string", pattern: "(?:🧳|é)", minLength: 2, maxLength: 2 },
+    text: { type: "string", pattern: "(?:🧳|[éÉ])", minLength: 2, maxLength: 2 },
     share: { type: "number", minimum: -0.25, maximum: 1.5 },
     items: { type: "array", minItems: 1, maxItems: 2, items: { type: ["boolean", "null"] } },
   },
@@ -124,6 +124,7 @@ const base = { enabled: true, mode: "clean", exact: -65536, stable: false, text:
 const controls: [string, object, boolean][] = [
   ["two code points spanning three UTF-16 units and an inclusive fractional maximum", {}, true],
   ["one code point spanning two UTF-16 units", { text: "🧳" }, false],
+  ["case-insensitive text pattern", { text: "Éx" }, true],
   ["two code points with no regex match", { text: "AB" }, false],
   ["three code points", { text: "🧳éx" }, false],
   ["inclusive fractional minimum", { share: -0.25 }, true],

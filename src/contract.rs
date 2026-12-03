@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Expression;
+use oxc_regular_expression::{LiteralParser, Options};
 
 use crate::syntax::Syntax;
 use crate::{EmitError, graphql_name, invalid, nullable};
@@ -133,14 +134,14 @@ pub enum ContractSchema<'a> {
 
 /// Emit a TypeScript module exporting the normalized contract as a Zod 4 validator.
 ///
-/// The consumer supplies the normalized shape and valid ECMAScript patterns. The target
-/// emits the pattern source and flags verbatim as string values. No SDL is involved.
+/// The consumer supplies the normalized shape. The target emits the pattern source and flags
+/// verbatim as string values. The legacy `StringMatching` node expects a validated pattern.
 ///
 /// # Errors
 ///
 /// Returns an error for a name outside the ASCII identifier form, a duplicate field,
 /// the unsupported `__proto__` property, a nullable wrapper directly on a field's schema,
-/// or invalid enum values, numeric literals, or bounds.
+/// or invalid text patterns, enum values, numeric literals, or bounds.
 pub fn emit_contract_zod(name: &str, schema: &ContractSchema<'_>) -> Result<String, EmitError> {
     if !graphql_name(name) {
         return Err(invalid(format!("Invalid contract export name {name:?}")));
@@ -169,6 +170,9 @@ fn expression<'a>(
         }
         ContractSchema::Text { pattern, bounds } => {
             validate_lengths("text", *bounds)?;
+            if let Some(pattern) = pattern {
+                validate_text_pattern(*pattern)?;
+            }
             Ok(syntax.contract_text(*pattern, *bounds))
         }
         ContractSchema::Boolean => Ok(syntax.zod("boolean", [])),
@@ -263,6 +267,19 @@ fn validate_lengths(kind: &str, bounds: LengthBounds) -> Result<(), EmitError> {
         return Err(invalid(format!("{kind} minimum length exceeds maximum")));
     }
     Ok(())
+}
+
+fn validate_text_pattern(pattern: Pattern<'_>) -> Result<(), EmitError> {
+    let allocator = Allocator::default();
+    LiteralParser::new(
+        &allocator,
+        pattern.source,
+        Some(pattern.flags),
+        Options::default(),
+    )
+    .parse()
+    .map(|_| ())
+    .map_err(|error| invalid(format!("Invalid ECMAScript text pattern: {error}")))
 }
 
 fn validate_number_bounds(bounds: NumberBounds) -> Result<(), EmitError> {

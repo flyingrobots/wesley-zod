@@ -1,6 +1,6 @@
 use wesley_zod::{
     ContractField, ContractLiteral, ContractSchema, FieldPresence, LengthBounds, NumberBounds,
-    NumberKind, ObjectClosure, emit_contract_zod,
+    NumberKind, ObjectClosure, Pattern, emit_contract_zod,
 };
 
 #[test]
@@ -46,6 +46,26 @@ fn invalid_constraints_name_the_rejected_rule() {
             "text minimum length exceeds maximum",
         ),
         (
+            ContractSchema::Text {
+                pattern: Some(Pattern {
+                    source: "[",
+                    flags: "u",
+                }),
+                bounds: LengthBounds::default(),
+            },
+            "Invalid ECMAScript text pattern",
+        ),
+        (
+            ContractSchema::Text {
+                pattern: Some(Pattern {
+                    source: "abc",
+                    flags: "gg",
+                }),
+                bounds: LengthBounds::default(),
+            },
+            "Invalid ECMAScript text pattern",
+        ),
+        (
             ContractSchema::Array {
                 element: &ContractSchema::String,
                 bounds: LengthBounds {
@@ -75,5 +95,16 @@ fn invalid_constraints_name_the_rejected_rule() {
                 .is_err_and(|error| error.to_string().contains(expected)),
             "{result:?}"
         );
+    }
+}
+
+#[test]
+fn accepts_constructor_pattern_values_without_literal_delimiters() {
+    for source in ["", "/", "\n", r"\p{Letter}"] {
+        let schema = ContractSchema::Text {
+            pattern: Some(Pattern { source, flags: "u" }),
+            bounds: LengthBounds::default(),
+        };
+        assert!(emit_contract_zod("Valid", &schema).is_ok(), "{source:?}");
     }
 }

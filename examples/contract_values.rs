@@ -159,7 +159,7 @@ fn controls() -> Result<String, EmitError> {
             ContractSchema::Text {
                 pattern: Some(Pattern {
                     source: "(?:🧳|é)",
-                    flags: "u",
+                    flags: "iu",
                 }),
                 bounds: LengthBounds {
                     minimum: Some(2),
