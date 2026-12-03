@@ -4,15 +4,19 @@ This target emits Zod 4 schemas for each declared type in a published [Wesley](h
 
 ## Generate schemas
 
-Build the target with Cargo. Give it a JSON document from Wesley on standard input and a module specifier for the matching TypeScript output. The target writes TypeScript on standard output. The reference example uses the released Wesley lowerer and declaration-only TypeScript emitter for the same IR.
+Build the target with Cargo. Give it a JSON document from Wesley on standard input and a module specifier for the matching TypeScript output. The target writes TypeScript on standard output. The reference example uses the released Wesley lowerer and declaration-only TypeScript emitter for the same IR. Run these commands from the repository root with your SDL in `model.graphql`.
 
 ```bash
+bun install --frozen-lockfile --ignore-scripts
 cargo run --locked --example reference -- ir model.graphql > model.ir.json
 cargo run --locked --example reference -- typescript model.ir.json > model.types.ts
 cargo run --locked -- --types-module ./model.types.js < model.ir.json > model.zod.ts
+./node_modules/.bin/tsc --strict --noEmit --target ES2022 --module NodeNext --moduleResolution NodeNext model.types.ts model.zod.ts
 ```
 
-Import a named schema from `model.zod.ts` to parse a value. Compile the generated files with `tsc --strict --target ES2022` and Zod 4 available. The checks compare the emitted declarations at compile time and add no runtime code. The declaration-only path includes root types such as `Query`. Wesley’s operation-aware CLI emits separate operation bindings for those roots. Record validators wrap Zod objects to enforce own fields. Use `.refine` to add validation rules to an exported validator.
+_Listing 1. Generate validators and check both generated files using the pinned TypeScript compiler._
+
+Import a named schema from `model.zod.ts` to parse a value. The checks compare the emitted declarations at compile time and add no runtime code. The declaration-only path includes root types such as `Query`. Wesley’s operation-aware CLI emits separate operation bindings for those roots. Record validators wrap Zod objects to enforce own fields. Use `.refine` to add validation rules to an exported validator.
 
 ## Supported IR
 

@@ -7,7 +7,9 @@
 mod field_witness;
 mod syntax;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Expression;
@@ -100,8 +102,11 @@ pub fn emit_zod(ir: &WesleyIR, types_module: &str) -> Result<String, EmitError> 
     Ok(syntax.print(body))
 }
 
+type ResolvedFields<'ir> = BTreeMap<&'ir str, &'ir Field>;
+
 struct Schema<'ir> {
     types: BTreeMap<&'ir str, &'ir TypeDefinition>,
+    fields: RefCell<BTreeMap<&'ir str, Rc<ResolvedFields<'ir>>>>,
     #[cfg(test)]
     field_expansions: std::cell::Cell<usize>,
 }
@@ -131,6 +136,7 @@ impl<'ir> Schema<'ir> {
         }
         Ok(Self {
             types,
+            fields: RefCell::default(),
             #[cfg(test)]
             field_expansions: std::cell::Cell::new(0),
         })
@@ -181,8 +187,11 @@ impl<'ir> Schema<'ir> {
         &self,
         definition: &'ir TypeDefinition,
         ancestry: &mut BTreeSet<&'ir str>,
-    ) -> Result<BTreeMap<&'ir str, &'ir Field>, EmitError> {
+    ) -> Result<Rc<ResolvedFields<'ir>>, EmitError> {
         let name = definition.name.as_str();
+        if let Some(fields) = self.fields.borrow().get(name) {
+            return Ok(Rc::clone(fields));
+        }
         if !ancestry.insert(name) {
             return Err(invalid(format!(
                 "Cyclic interface implementation at {name:?}"
@@ -199,7 +208,8 @@ impl<'ir> Schema<'ir> {
                 .ok_or_else(|| {
                     invalid(format!("{name:?} implements unknown interface {parent:?}"))
                 })?;
-            fields.extend(self.named_fields(inherited, ancestry)?);
+            let inherited_fields = self.named_fields(inherited, ancestry)?;
+            fields.extend(inherited_fields.iter().map(|(&name, &field)| (name, field)));
         }
         let mut own = BTreeSet::new();
         for field in &definition.fields {
@@ -212,6 +222,8 @@ impl<'ir> Schema<'ir> {
             fields.insert(field_name, field);
         }
         ancestry.remove(name);
+        let fields = Rc::new(fields);
+        self.fields.borrow_mut().insert(name, Rc::clone(&fields));
         Ok(fields)
     }
 
@@ -305,7 +317,7 @@ impl<'ir> Schema<'ir> {
         }
     }
 
-    fn discriminant(&self, members: &[BTreeMap<&'ir str, &'ir Field>]) -> Option<&'ir str> {
+    fn discriminant(&self, members: &[Rc<ResolvedFields<'ir>>]) -> Option<&'ir str> {
         members.first()?.keys().copied().find(|key| {
             let mut seen = BTreeSet::new();
             members.iter().all(|fields| {
