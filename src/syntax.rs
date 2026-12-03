@@ -215,15 +215,14 @@ impl<'a> Syntax<'a> {
             &self.ast,
         );
         let safe_record = self.and(self.and(is_object, non_null), not_array);
-        let target = || self.identifier("target");
         let key = || self.identifier("key");
-        let parameters = || [self.parameter("target", None), self.parameter("key", None)];
-        let has_own = || self.call(global("Object"), "hasOwn", [target(), key()]);
+        let parameters = || [self.parameter("_target", None), self.parameter("key", None)];
+        let has_own = || self.call(global("Object"), "hasOwn", [value(), key()]);
         // Read only the fields Zod requests, using the input as the getter's receiver.
         let get = Expression::new_conditional_expression(
             SPAN,
             has_own(),
-            self.call(global("Reflect"), "get", [target(), key()]),
+            self.call(global("Reflect"), "get", [value(), key()]),
             self.identifier("undefined"),
             &self.ast,
         );
@@ -231,11 +230,13 @@ impl<'a> Syntax<'a> {
             self.property("get", self.arrow(parameters(), get, None)),
             self.property("has", self.arrow(parameters(), has_own(), None)),
         ]));
+        // The read-only view has an empty target so source mutations cannot change its invariants.
+        let empty = self.call(global("Object"), "create", [null()]);
         let own = Expression::new_new_expression(
             SPAN,
             global("Proxy"),
             None,
-            self.collect([Argument::from(value()), Argument::from(traps)]),
+            self.collect([Argument::from(empty), Argument::from(traps)]),
             &self.ast,
         );
         let body =

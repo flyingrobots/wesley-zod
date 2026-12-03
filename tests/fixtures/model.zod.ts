@@ -1,8 +1,8 @@
 import { z as $z } from "zod";
 import type * as $types from "./model.types.js";
-const $ownFields = (value: unknown): unknown => typeof value === "object" && value !== null && !globalThis.Array.isArray(value) ? new globalThis.Proxy(value, {
-	get: (target, key) => globalThis.Object.hasOwn(target, key) ? globalThis.Reflect.get(target, key) : undefined,
-	has: (target, key) => globalThis.Object.hasOwn(target, key)
+const $ownFields = (value: unknown): unknown => typeof value === "object" && value !== null && !globalThis.Array.isArray(value) ? new globalThis.Proxy(globalThis.Object.create(null), {
+	get: (_target, key) => globalThis.Object.hasOwn(value, key) ? globalThis.Reflect.get(value, key) : undefined,
+	has: (_target, key) => globalThis.Object.hasOwn(value, key)
 }) : value;
 export const KindA = $z.enum(["a"]);
 export const KindB = $z.enum(["b"]);

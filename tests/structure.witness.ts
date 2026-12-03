@@ -49,4 +49,4 @@ const updatingAccessor = globalThis.Object.defineProperty({}, "text", {
   },
 });
 assert.deepEqual(Search.parse(updatingAccessor), { text: "first" });
-assert.equal(updatingAccessor.text, "next");
+assert.equal(globalThis.Reflect.get(updatingAccessor, "text"), "next");
