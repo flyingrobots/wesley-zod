@@ -78,7 +78,12 @@ pub fn emit_zod(ir: &WesleyIR, types_module: &str) -> Result<String, EmitError> 
             } else {
                 expression
             };
-            body.push(syntax.schema(&binding, value));
+            if *name == "globalThis" {
+                body.push(syntax.constant(&binding, value));
+                body.push(syntax.export_alias(&binding, name));
+            } else {
+                body.push(syntax.schema(&binding, value));
+            }
             emitted.insert(*name);
         }
     }

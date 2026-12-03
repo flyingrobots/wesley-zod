@@ -12,7 +12,7 @@ cargo run --locked --example reference -- typescript model.ir.json > model.types
 cargo run --locked -- --types-module ./model.types.js < model.ir.json > model.zod.ts
 ```
 
-Import a named schema from `model.zod.ts` to parse a value. Compile the generated files with `tsc --strict` and Zod 4 available. The checks compare the emitted declarations at compile time and add no runtime code. The declaration-only path includes root types such as `Query`. Wesley’s operation-aware CLI emits separate operation bindings for those roots.
+Import a named schema from `model.zod.ts` to parse a value. Compile the generated files with `tsc --strict` and Zod 4 available. The checks compare the emitted declarations at compile time and add no runtime code. The declaration-only path includes root types such as `Query`. Wesley’s operation-aware CLI emits separate operation bindings for those roots. Record validators wrap Zod objects to enforce own fields. Use `.refine` or `.pipe` to compose the exported validators.
 
 ## Supported IR
 

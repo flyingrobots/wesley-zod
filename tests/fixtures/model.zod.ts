@@ -1,6 +1,6 @@
 import { z as $z } from "zod";
 import type * as $types from "./model.types.js";
-const $ownFields = (value: unknown): unknown => typeof value === "object" && value !== null && !globalThis.Array.isArray(value) ? globalThis.Object.assign(globalThis.Object.create(null), value) : value;
+const $ownFields = (value: unknown): unknown => typeof value === "object" && value !== null && !globalThis.Array.isArray(value) ? globalThis.Object.defineProperties(globalThis.Object.create(null), globalThis.Object.getOwnPropertyDescriptors(value)) : value;
 export const KindA = $z.enum(["a"]);
 export const KindB = $z.enum(["b"]);
 const $raw_A = $z.object({

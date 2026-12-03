@@ -36,6 +36,7 @@ grep -F "Type 'false' does not satisfy the constraint 'true'" "$case_dir/mutatio
 cp tests/structure.witness.ts tests/structure-consumer.witness.ts "$case_dir/"
 check "$case_dir/structure.zod.ts" "$case_dir/structure-consumer.witness.ts"
 bun "$case_dir/structure.witness.ts"
+bun "$case_dir/structure-consumer.witness.ts"
 cp "$case_dir/structure.zod.ts" "$case_dir/mutation/"
 sed 's/Payload = unknown/Payload = any/' "$case_dir/structure.types.ts" > "$case_dir/mutation/structure.types.ts"
 if check "$case_dir/mutation/structure.zod.ts" > "$case_dir/mutation/any.log" 2>&1; then

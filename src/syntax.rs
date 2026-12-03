@@ -1,11 +1,12 @@
 use oxc_allocator::{Allocator, ArenaVec};
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, BindingIdentifier, BindingPattern, Declaration, Expression,
-    FormalParameter, FormalParameterKind, FormalParameters, IdentifierName,
-    ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName, ObjectPropertyKind, Program,
-    PropertyKey, Statement, StringLiteral, TSLiteral, TSQualifiedName, TSTupleElement, TSType,
-    TSTypeAnnotation, TSTypeName, TSTypeParameter, TSTypeParameterDeclaration,
-    TSTypeParameterInstantiation, TSTypeQueryExprName, VariableDeclarationKind, VariableDeclarator,
+    Argument, ArrayExpressionElement, BindingIdentifier, BindingPattern, Declaration,
+    ExportSpecifier, Expression, FormalParameter, FormalParameterKind, FormalParameters,
+    IdentifierName, ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName,
+    ObjectPropertyKind, Program, PropertyKey, Statement, StringLiteral, TSLiteral, TSQualifiedName,
+    TSTupleElement, TSType, TSTypeAnnotation, TSTypeName, TSTypeParameter,
+    TSTypeParameterDeclaration, TSTypeParameterInstantiation, TSTypeQueryExprName,
+    VariableDeclarationKind, VariableDeclarator,
 };
 use oxc_ast::builder::AstBuilder;
 use oxc_codegen::Codegen;
@@ -184,6 +185,15 @@ impl<'a> Syntax<'a> {
         self.variable(name, value).into()
     }
 
+    pub(crate) fn export_alias(&self, binding: &str, name: &str) -> Statement<'a> {
+        let kind = ImportOrExportKind::Value;
+        let local =
+            ModuleExportName::new_identifier_reference(SPAN, self.ident(binding), &self.ast);
+        let exported = ModuleExportName::new_identifier_name(SPAN, self.ident(name), &self.ast);
+        let alias = ExportSpecifier::new(SPAN, local, exported, kind, &self.ast);
+        Statement::new_export_named_declaration(SPAN, self.collect([alias]), kind, &self.ast)
+    }
+
     pub(crate) fn own_object(&self, schema: Expression<'a>) -> Expression<'a> {
         self.zod("preprocess", [self.identifier("$ownFields"), schema])
     }
@@ -207,8 +217,11 @@ impl<'a> Syntax<'a> {
         let safe_record = self.and(self.and(is_object, non_null), not_array);
         let own = self.call(
             global("Object"),
-            "assign",
-            [self.call(global("Object"), "create", [null()]), value()],
+            "defineProperties",
+            [
+                self.call(global("Object"), "create", [null()]),
+                self.call(global("Object"), "getOwnPropertyDescriptors", [value()]),
+            ],
         );
         let body =
             Expression::new_conditional_expression(SPAN, safe_record, own, value(), &self.ast);
