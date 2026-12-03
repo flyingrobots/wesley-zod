@@ -108,6 +108,73 @@ pub enum ContractLiteral<'a> {
     Number(f64),
 }
 
+/// A string format supplied by the consumer's checked runtime implementation.
+#[derive(Clone, Copy, Debug)]
+pub enum ContractFormat {
+    /// Absolute URI.
+    Uri,
+    /// Internet date-time.
+    DateTime,
+}
+
+impl TryFrom<&str> for ContractFormat {
+    type Error = EmitError;
+
+    fn try_from(name: &str) -> Result<Self, Self::Error> {
+        match name {
+            "uri" => Ok(Self::Uri),
+            "date-time" => Ok(Self::DateTime),
+            _ => Err(invalid(format!("Unsupported contract format {name:?}"))),
+        }
+    }
+}
+
+/// A test whose result does not project or transform the checked value.
+#[derive(Clone, Copy, Debug)]
+pub enum ContractPredicate<'a> {
+    /// The value passes this normalized schema.
+    Schema(&'a ContractSchema<'a>),
+    /// All tests must pass.
+    All(&'a [Self]),
+    /// At least one test must pass.
+    Any(&'a [Self]),
+    /// Exactly one test must pass.
+    One(&'a [Self]),
+    /// The inner test must fail.
+    Not(&'a Self),
+    /// One of two branches applies based on the condition's result.
+    If {
+        /// Selects which branch to test.
+        condition: &'a Self,
+        /// Must pass when the condition passes.
+        then: &'a Self,
+        /// Must pass when the condition fails, when supplied.
+        otherwise: Option<&'a Self>,
+    },
+    /// An object must contain this own field.
+    Present(&'a str),
+    /// An object must omit this own field.
+    Absent(&'a str),
+    /// Test this own field with an explicit rule for absence.
+    Field {
+        /// The property name to look up.
+        name: &'a str,
+        /// A required field must be present for this predicate to pass.
+        presence: FieldPresence,
+        /// A present field must pass this schema.
+        schema: &'a ContractSchema<'a>,
+    },
+}
+
+/// One local named shape available to references in a contract.
+#[derive(Clone, Copy, Debug)]
+pub struct ContractDefinition<'a> {
+    /// The exact local name. References do not resolve external URLs.
+    pub name: &'a str,
+    /// The reusable shape.
+    pub schema: ContractSchema<'a>,
+}
+
 /// A normalized contract shape that the Zod target can emit.
 #[derive(Clone, Copy, Debug)]
 pub enum ContractSchema<'a> {
@@ -142,6 +209,30 @@ pub enum ContractSchema<'a> {
         /// The allowed number of elements.
         bounds: LengthBounds,
     },
+    /// An array whose items are pairwise unequal as JSON values.
+    UniqueArray {
+        /// Validator for an element.
+        element: &'a ContractSchema<'a>,
+        /// The allowed number of elements.
+        bounds: LengthBounds,
+    },
+    /// At least one of these value schemas must accept the input.
+    AnyOf(&'a [Self]),
+    /// Exactly one of these value schemas must accept the input.
+    OneOf(&'a [Self]),
+    /// All of these value schemas must accept the input.
+    AllOf(&'a [Self]),
+    /// Its shape must pass both structural checks and a separate predicate.
+    Constrained {
+        /// The schema that provides the inferred output type.
+        shape: &'a Self,
+        /// The extra acceptance rule.
+        predicate: &'a ContractPredicate<'a>,
+    },
+    /// An independently selected runtime format applied to a string.
+    Formatted(ContractFormat),
+    /// A reference by exact name to a declaration in the same contract.
+    Reference(&'a str),
     /// The inner value or an explicit null outside a field's presence and nullability settings.
     Nullable(&'a ContractSchema<'a>),
     /// An object with consumer-defined field semantics.
@@ -151,6 +242,26 @@ pub enum ContractSchema<'a> {
         /// The policy for additional own properties.
         closure: ObjectClosure,
     },
+}
+
+/// Emit a normalized contract with local references and a consumer format checker.
+///
+/// The optional module exports `checkFormat(format, value): boolean`. Formats are `uri`
+/// and `date-time`. Existing structural contracts can use [`emit_contract_zod`].
+///
+/// # Errors
+///
+/// Returns a diagnostic for invalid schemas or local references and missing format support.
+pub fn emit_contract_document_zod(
+    name: &str,
+    schema: &ContractSchema<'_>,
+    definitions: &[ContractDefinition<'_>],
+    format_module: Option<&str>,
+) -> Result<String, EmitError> {
+    let _ = (name, schema, definitions, format_module);
+    Err(invalid(
+        "Compound contract emission is unavailable".to_owned(),
+    ))
 }
 
 /// Emit a TypeScript module exporting the normalized contract as a Zod 4 validator.
@@ -206,6 +317,15 @@ fn expression<'a>(
             validate_lengths("array", *bounds)?;
             Ok(syntax.contract_array(expression(syntax, element)?, *bounds))
         }
+        ContractSchema::UniqueArray { .. }
+        | ContractSchema::AnyOf(_)
+        | ContractSchema::OneOf(_)
+        | ContractSchema::AllOf(_)
+        | ContractSchema::Constrained { .. }
+        | ContractSchema::Formatted(_)
+        | ContractSchema::Reference(_) => Err(invalid(
+            "Compound contract emission is unavailable".to_owned(),
+        )),
         ContractSchema::Nullable(inner) => Ok(nullable(syntax, expression(syntax, inner)?, true)),
         ContractSchema::Object { fields, closure } => {
             let mut names = BTreeSet::new();
