@@ -48,6 +48,44 @@ pub struct ContractField<'a> {
     pub nullable: bool,
 }
 
+/// Inclusive length limits for text or arrays.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LengthBounds {
+    /// The minimum length, when constrained.
+    pub minimum: Option<u32>,
+    /// The maximum length, when constrained.
+    pub maximum: Option<u32>,
+}
+
+/// Inclusive numeric limits.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NumberBounds {
+    /// The minimum finite value, when constrained.
+    pub minimum: Option<f64>,
+    /// The maximum finite value, when constrained.
+    pub maximum: Option<f64>,
+}
+
+/// Which finite numeric values a contract accepts.
+#[derive(Clone, Copy, Debug)]
+pub enum NumberKind {
+    /// All finite numbers within the declared bounds.
+    Number,
+    /// All finite whole numbers within the declared bounds.
+    Integer,
+}
+
+/// A JSON scalar literal.
+#[derive(Clone, Copy, Debug)]
+pub enum ContractLiteral<'a> {
+    /// An exact string value.
+    String(&'a str),
+    /// An exact Boolean value.
+    Boolean(bool),
+    /// An exact finite numeric value.
+    Number(f64),
+}
+
 /// A normalized contract shape that the Zod target can emit.
 #[derive(Clone, Copy, Debug)]
 pub enum ContractSchema<'a> {
@@ -55,6 +93,35 @@ pub enum ContractSchema<'a> {
     String,
     /// A string checked with the supplied ECMAScript regular expression.
     StringMatching(Pattern<'a>),
+    /// Text with an optional pattern and inclusive Unicode code-point length bounds.
+    Text {
+        /// The exact pattern and flags, when constrained.
+        pattern: Option<Pattern<'a>>,
+        /// The permitted code-point count.
+        bounds: LengthBounds,
+    },
+    /// Either Boolean value.
+    Boolean,
+    /// A finite number with optional inclusive bounds.
+    Number {
+        /// Whether fractional values are accepted.
+        kind: NumberKind,
+        /// Inclusive numeric limits.
+        bounds: NumberBounds,
+    },
+    /// A single exact value.
+    Literal(ContractLiteral<'a>),
+    /// One of the supplied distinct string values.
+    Enum(&'a [&'a str]),
+    /// A list of values with optional inclusive bounds on its length.
+    Array {
+        /// Validator for an element.
+        element: &'a ContractSchema<'a>,
+        /// The allowed number of elements.
+        bounds: LengthBounds,
+    },
+    /// The inner value or an explicit null.
+    Nullable(&'a ContractSchema<'a>),
     /// An object with consumer-defined field semantics.
     Object {
         /// The fields in declaration order.
@@ -99,6 +166,15 @@ fn expression<'a>(
         ContractSchema::StringMatching(pattern) => {
             Ok(syntax.string_matching(pattern.source, pattern.flags))
         }
+        ContractSchema::Text { .. }
+        | ContractSchema::Boolean
+        | ContractSchema::Number { .. }
+        | ContractSchema::Literal(_)
+        | ContractSchema::Enum(_)
+        | ContractSchema::Array { .. }
+        | ContractSchema::Nullable(_) => Err(invalid(
+            "Structured contract values are unavailable".to_owned(),
+        )),
         ContractSchema::Object { fields, closure } => {
             let mut names = BTreeSet::new();
             let mut properties = syntax.vector();
