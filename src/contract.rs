@@ -178,6 +178,8 @@ pub struct ContractDefinition<'a> {
 /// A normalized contract shape that the Zod target can emit.
 #[derive(Clone, Copy, Debug)]
 pub enum ContractSchema<'a> {
+    /// An unrestricted value, emitted with Zod's unknown type.
+    Unknown,
     /// An unconstrained string.
     String,
     /// A string checked with the supplied ECMAScript regular expression.
@@ -322,6 +324,7 @@ struct ContractEmitter<'ast, 'syntax, 'contract> {
 struct ResolvedReference {
     binding: Option<String>,
     accepts_null: bool,
+    unrestricted: bool,
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -395,12 +398,14 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
         let value = self.expression(&schema)?;
         self.visiting.remove(name);
         let accepts_null = self.accepts_null(&schema);
+        let unrestricted = self.is_unrestricted(&schema);
         let binding = self.declare("$reference", value);
         self.references.insert(
             name,
             ResolvedReference {
                 binding: Some(binding.clone()),
                 accepts_null,
+                unrestricted,
             },
         );
         Ok(binding)
@@ -419,6 +424,7 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
     ) -> Result<Expression<'ast>, EmitError> {
         let syntax = self.syntax;
         match schema {
+            ContractSchema::Unknown => Ok(syntax.zod("unknown", [])),
             ContractSchema::String => Ok(syntax.zod("string", [])),
             ContractSchema::StringMatching(pattern) => {
                 Ok(syntax.string_matching(pattern.source, pattern.flags))
@@ -488,13 +494,24 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
                 )));
             }
             let expression = self.expression(&field.schema)?;
-            if self.accepts_null(&field.schema) {
-                return Err(invalid(format!(
-                    "Use the nullable setting on field {:?}",
-                    field.name
-                )));
-            }
-            let value = nullable(syntax, expression, field.nullable);
+            let value = if self.is_unrestricted(&field.schema) {
+                if field.nullable {
+                    expression
+                } else {
+                    self.support.insert(RuntimeSupport::Preserve);
+                    let is_null =
+                        syntax.schema_matches(syntax.zod("null", []), syntax.identifier("value"));
+                    syntax.preserve_value(expression, syntax.not_rule(is_null))
+                }
+            } else {
+                if self.accepts_null(&field.schema) {
+                    return Err(invalid(format!(
+                        "Use the nullable setting on field {:?}",
+                        field.name
+                    )));
+                }
+                nullable(syntax, expression, field.nullable)
+            };
             let value = if field.presence == FieldPresence::Optional {
                 syntax.method(value, "optional")
             } else {
@@ -509,10 +526,21 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
         Ok(syntax.own_object(syntax.zod(method, [syntax.object(properties)])))
     }
 
+    fn is_unrestricted(&self, schema: &ContractSchema<'contract>) -> bool {
+        match schema {
+            ContractSchema::Unknown => true,
+            ContractSchema::Reference(name) => self
+                .references
+                .get(name)
+                .is_some_and(|reference| reference.unrestricted),
+            _ => false,
+        }
+    }
+
     fn accepts_null(&self, schema: &ContractSchema<'contract>) -> bool {
         // Check after expression compilation has validated the reference graph.
         match schema {
-            ContractSchema::Nullable(_) => true,
+            ContractSchema::Unknown | ContractSchema::Nullable(_) => true,
             ContractSchema::Reference(name) => self
                 .references
                 .get(name)
@@ -652,9 +680,11 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
         self.conjuncts(members, visited, branches)?;
         self.visiting.remove(name);
         let accepts_null = self.accepts_null(&schema);
+        let unrestricted = self.is_unrestricted(&schema);
         self.references.entry(name).or_insert(ResolvedReference {
             binding: None,
             accepts_null,
+            unrestricted,
         });
         Ok(())
     }

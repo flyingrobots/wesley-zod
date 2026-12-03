@@ -1,19 +1,31 @@
 use std::io::{self, Write};
 
-use wesley_zod::{ContractField, ContractSchema, FieldPresence, ObjectClosure, emit_contract_zod};
+use wesley_zod::{
+    ContractDefinition, ContractField, ContractLiteral, ContractSchema, FieldPresence,
+    ObjectClosure, emit_contract_document_zod,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mode = std::env::args().nth(1);
+    let use_reference = mode.as_deref() == Some("reference");
+    let definitions = [ContractDefinition {
+        name: "Unrestricted",
+        schema: ContractSchema::Unknown,
+    }];
     let fields = [
         ContractField {
             name: "kind",
-            schema: ContractSchema::Literal(wesley_zod::ContractLiteral::String("value")),
+            schema: ContractSchema::Literal(ContractLiteral::String("value")),
             presence: FieldPresence::Required,
             nullable: false,
         },
         ContractField {
             name: "value",
-            schema: ContractSchema::Unknown,
+            schema: if use_reference {
+                ContractSchema::Reference("Unrestricted")
+            } else {
+                ContractSchema::Unknown
+            },
             presence: if mode.as_deref() == Some("optional") {
                 FieldPresence::Optional
             } else {
@@ -26,8 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         fields: &fields,
         closure: ObjectClosure::Closed,
     };
-    io::stdout()
-        .lock()
-        .write_all(emit_contract_zod("ExampleValue", &schema)?.as_bytes())?;
+    let output = emit_contract_document_zod("ExampleValue", &schema, &definitions, None)?;
+    io::stdout().lock().write_all(output.as_bytes())?;
     Ok(())
 }
