@@ -18,3 +18,11 @@ assert.equal(OwnFields.safeParse({ kind: "first", constructor: 42 }).success, tr
 assert.equal(OwnFields.safeParse({ kind: "second" }).success, true);
 assert.equal(Search.safeParse({ filters: null }).success, true);
 assert.equal(Search.safeParse({ filters: [[null]] }).success, false);
+
+const nonEnumerable = globalThis.Object.defineProperty({}, "box", { value: validBox });
+assert.equal(Query.safeParse(nonEnumerable).success, true, "declared own fields need not be enumerable");
+const unrelatedAccessor = globalThis.Object.defineProperty({ box: validBox }, "irrelevant", {
+  get: () => { throw new Error("unread unrelated property"); },
+  enumerable: true,
+});
+assert.equal(Query.safeParse(unrelatedAccessor).success, true, "unknown getters are not evaluated");
