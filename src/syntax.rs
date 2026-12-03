@@ -1,3 +1,5 @@
+mod contract_rules;
+
 mod contract_values;
 
 use oxc_allocator::{Allocator, ArenaVec};

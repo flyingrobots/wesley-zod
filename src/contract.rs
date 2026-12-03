@@ -1,9 +1,9 @@
 //! Structured emission from consumer-owned normalization.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::Expression;
+use oxc_ast::ast::{Expression, Statement};
 
 use crate::syntax::Syntax;
 use crate::{EmitError, graphql_name, invalid, nullable};
@@ -108,6 +108,73 @@ pub enum ContractLiteral<'a> {
     Number(f64),
 }
 
+/// A string format supplied by the consumer's checked runtime implementation.
+#[derive(Clone, Copy, Debug)]
+pub enum ContractFormat {
+    /// Absolute URI.
+    Uri,
+    /// Internet date-time.
+    DateTime,
+}
+
+impl TryFrom<&str> for ContractFormat {
+    type Error = EmitError;
+
+    fn try_from(name: &str) -> Result<Self, Self::Error> {
+        match name {
+            "uri" => Ok(Self::Uri),
+            "date-time" => Ok(Self::DateTime),
+            _ => Err(invalid(format!("Unsupported contract format {name:?}"))),
+        }
+    }
+}
+
+/// A test whose result does not project or transform the checked value.
+#[derive(Clone, Copy, Debug)]
+pub enum ContractPredicate<'a> {
+    /// The value passes this normalized schema.
+    Schema(&'a ContractSchema<'a>),
+    /// All tests must pass.
+    All(&'a [Self]),
+    /// At least one test must pass.
+    Any(&'a [Self]),
+    /// Exactly one test must pass.
+    One(&'a [Self]),
+    /// The inner test must fail.
+    Not(&'a Self),
+    /// One of two branches applies based on the condition's result.
+    If {
+        /// Selects which branch to test.
+        condition: &'a Self,
+        /// Must pass when the condition passes.
+        then: &'a Self,
+        /// Must pass when the condition fails, when supplied.
+        otherwise: Option<&'a Self>,
+    },
+    /// An object must contain this own field.
+    Present(&'a str),
+    /// An object must omit this own field.
+    Absent(&'a str),
+    /// Test this own field with an explicit rule for absence.
+    Field {
+        /// The property name to look up.
+        name: &'a str,
+        /// A required field must be present for this predicate to pass.
+        presence: FieldPresence,
+        /// A present field must pass this schema.
+        schema: &'a ContractSchema<'a>,
+    },
+}
+
+/// One local named shape available to references in a contract.
+#[derive(Clone, Copy, Debug)]
+pub struct ContractDefinition<'a> {
+    /// The exact local name. References do not resolve external URLs.
+    pub name: &'a str,
+    /// The reusable shape.
+    pub schema: ContractSchema<'a>,
+}
+
 /// A normalized contract shape that the Zod target can emit.
 #[derive(Clone, Copy, Debug)]
 pub enum ContractSchema<'a> {
@@ -142,6 +209,30 @@ pub enum ContractSchema<'a> {
         /// The allowed number of elements.
         bounds: LengthBounds,
     },
+    /// An array whose items are pairwise unequal as JSON values.
+    UniqueArray {
+        /// Validator for an element.
+        element: &'a ContractSchema<'a>,
+        /// The allowed number of elements.
+        bounds: LengthBounds,
+    },
+    /// At least one of these value schemas must accept the input.
+    AnyOf(&'a [Self]),
+    /// Exactly one of these value schemas must accept the input.
+    OneOf(&'a [Self]),
+    /// All of these value schemas must accept the input.
+    AllOf(&'a [Self]),
+    /// Its shape must pass both structural checks and a separate predicate.
+    Constrained {
+        /// The schema that provides the inferred output type.
+        shape: &'a Self,
+        /// The extra acceptance rule.
+        predicate: &'a ContractPredicate<'a>,
+    },
+    /// An independently selected runtime format applied to a string.
+    Formatted(ContractFormat),
+    /// A reference by exact name to a declaration in the same contract.
+    Reference(&'a str),
     /// The inner value or an explicit null outside a field's presence and nullability settings.
     Nullable(&'a ContractSchema<'a>),
     /// An object with consumer-defined field semantics.
@@ -153,100 +244,488 @@ pub enum ContractSchema<'a> {
     },
 }
 
-/// Emit a TypeScript module exporting the normalized contract as a Zod 4 validator.
+/// Emit a normalized contract with local references and a consumer format checker.
 ///
-/// The consumer supplies the normalized shape. The target emits the pattern source and flags
-/// verbatim as string values. The legacy `StringMatching` node expects a validated pattern.
+/// The optional module exports `checkFormat(format, value): boolean`. Formats are `uri`
+/// and `date-time`. Existing structural contracts can use [`emit_contract_zod`].
 ///
 /// # Errors
 ///
-/// Returns an error for a name outside the ASCII identifier form, a duplicate field,
-/// the unsupported `__proto__` property, a nullable wrapper directly on a field's schema,
-/// or invalid enum values, numeric literals, or bounds.
-pub fn emit_contract_zod(name: &str, schema: &ContractSchema<'_>) -> Result<String, EmitError> {
+/// Returns a diagnostic for invalid schemas or local references and missing format support.
+pub fn emit_contract_document_zod<'contract>(
+    name: &str,
+    schema: &ContractSchema<'contract>,
+    definitions: &[ContractDefinition<'contract>],
+    format_module: Option<&str>,
+) -> Result<String, EmitError> {
     if !graphql_name(name) {
         return Err(invalid(format!("Invalid contract export name {name:?}")));
     }
     let allocator = Allocator::default();
     let syntax = Syntax::new(&allocator);
-    let value = expression(&syntax, schema)?;
+    let mut emitter = ContractEmitter::new(&syntax, definitions)?;
+    let value = emitter.expression(schema)?;
+    for definition in definitions {
+        if !emitter.references.contains_key(definition.name) {
+            emitter.reference(definition.name)?;
+        }
+    }
+
     let mut body = syntax.vector();
     body.push(syntax.zod_import());
-    if needs_own_fields(schema) {
+    if emitter.support.contains(&RuntimeSupport::Format) {
+        let module = format_module
+            .filter(|module| !module.trim().is_empty())
+            .ok_or_else(|| invalid("Missing contract format checker module".to_owned()))?;
+        body.push(syntax.format_import(module));
+    }
+    if emitter.support.contains(&RuntimeSupport::OwnFields) {
         body.push(syntax.contract_own_fields());
     }
+    if emitter.support.contains(&RuntimeSupport::JsonKey) {
+        body.push(syntax.json_value_key());
+    }
+    let value = if emitter.support.contains(&RuntimeSupport::Preserve) {
+        body.push(syntax.preserve_contract_value());
+        syntax.preserve_value(value, syntax.boolean_value(true))
+    } else {
+        value
+    };
+    body.extend(emitter.declarations);
     body.push(syntax.constant("$contract", value));
     body.push(syntax.export_alias("$contract", name));
     Ok(syntax.print(body))
 }
 
-fn expression<'a>(
-    syntax: &Syntax<'a>,
-    schema: &ContractSchema<'_>,
-) -> Result<Expression<'a>, EmitError> {
-    match schema {
-        ContractSchema::String => Ok(syntax.zod("string", [])),
-        ContractSchema::StringMatching(pattern) => {
-            Ok(syntax.string_matching(pattern.source, pattern.flags))
-        }
-        ContractSchema::Text { pattern, bounds } => {
-            validate_lengths("text", *bounds)?;
-            Ok(syntax.contract_text(pattern.map(|validated| validated.0), *bounds))
-        }
-        ContractSchema::Boolean => Ok(syntax.zod("boolean", [])),
-        ContractSchema::Number { kind, bounds } => {
-            validate_number_bounds(*bounds)?;
-            Ok(syntax.contract_number(*kind, *bounds))
-        }
-        ContractSchema::Literal(literal) => {
-            Ok(syntax.zod("literal", [literal_value(syntax, *literal)?]))
-        }
-        ContractSchema::Enum(values) => enum_expression(syntax, values),
-        ContractSchema::Array { element, bounds } => {
-            validate_lengths("array", *bounds)?;
-            Ok(syntax.contract_array(expression(syntax, element)?, *bounds))
-        }
-        ContractSchema::Nullable(inner) => Ok(nullable(syntax, expression(syntax, inner)?, true)),
-        ContractSchema::Object { fields, closure } => {
-            let mut names = BTreeSet::new();
-            let mut properties = syntax.vector();
-            for field in *fields {
-                if field.name == "__proto__" || !names.insert(field.name) {
-                    return Err(invalid(format!(
-                        "Invalid or duplicate field {:?}",
-                        field.name
-                    )));
-                }
-                if matches!(field.schema, ContractSchema::Nullable(_)) {
-                    return Err(invalid(format!(
-                        "Use the nullable setting on field {:?}",
-                        field.name
-                    )));
-                }
-                let value = nullable(syntax, expression(syntax, &field.schema)?, field.nullable);
-                let value = if field.presence == FieldPresence::Optional {
-                    syntax.method(value, "optional")
-                } else {
-                    value
-                };
-                properties.push(syntax.literal_property(field.name, value));
-            }
-            let method = match closure {
-                ObjectClosure::Open => "looseObject",
-                ObjectClosure::Closed => "strictObject",
-            };
-            Ok(syntax.own_object(syntax.zod(method, [syntax.object(properties)])))
-        }
-    }
+/// Emit a TypeScript module exporting the normalized contract as a Zod 4 validator.
+///
+/// The consumer supplies the normalized shape. The target emits the pattern source and flags
+/// verbatim as string values. The legacy `StringMatching` node expects a validated pattern.
+/// See [`emit_contract_document_zod`] for local declarations and runtime formats.
+///
+/// # Errors
+///
+/// Returns an error for an unsupported or invalid node or an invalid export name.
+pub fn emit_contract_zod(name: &str, schema: &ContractSchema<'_>) -> Result<String, EmitError> {
+    emit_contract_document_zod(name, schema, &[], None)
 }
 
-fn needs_own_fields(schema: &ContractSchema<'_>) -> bool {
-    match schema {
-        ContractSchema::Object { .. } => true,
-        ContractSchema::Array { element, .. } | ContractSchema::Nullable(element) => {
-            needs_own_fields(element)
+struct ContractEmitter<'ast, 'syntax, 'contract> {
+    syntax: &'syntax Syntax<'ast>,
+    definitions: BTreeMap<&'contract str, ContractSchema<'contract>>,
+    visiting: BTreeSet<&'contract str>,
+    references: BTreeMap<&'contract str, ResolvedReference>,
+    declarations: Vec<Statement<'ast>>,
+    support: BTreeSet<RuntimeSupport>,
+}
+
+struct ResolvedReference {
+    binding: Option<String>,
+    accepts_null: bool,
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum RuntimeSupport {
+    OwnFields,
+    JsonKey,
+    Format,
+    Preserve,
+}
+
+impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
+    fn new(
+        syntax: &'syntax Syntax<'ast>,
+        declarations: &[ContractDefinition<'contract>],
+    ) -> Result<Self, EmitError> {
+        let mut definitions = BTreeMap::new();
+        for definition in declarations {
+            if !graphql_name(definition.name) {
+                return Err(invalid(format!(
+                    "Invalid contract definition {:?}",
+                    definition.name
+                )));
+            }
+            if definitions
+                .insert(definition.name, definition.schema)
+                .is_some()
+            {
+                return Err(invalid(format!(
+                    "Duplicate contract definition {:?}",
+                    definition.name
+                )));
+            }
         }
-        _ => false,
+        Ok(Self {
+            syntax,
+            definitions,
+            visiting: BTreeSet::new(),
+            references: BTreeMap::new(),
+            declarations: Vec::new(),
+            support: BTreeSet::new(),
+        })
+    }
+
+    fn definition(&self, name: &str) -> Result<ContractSchema<'contract>, EmitError> {
+        if !graphql_name(name) {
+            return Err(invalid(format!("Invalid contract reference {name:?}")));
+        }
+        self.definitions
+            .get(name)
+            .copied()
+            .ok_or_else(|| invalid(format!("Unknown contract reference {name:?}")))
+    }
+
+    fn enter_reference(&mut self, name: &'contract str) -> Result<(), EmitError> {
+        if !self.visiting.insert(name) {
+            return Err(invalid(format!("Recursive contract reference {name:?}")));
+        }
+        Ok(())
+    }
+
+    fn reference(&mut self, name: &'contract str) -> Result<String, EmitError> {
+        if let Some(binding) = self
+            .references
+            .get(name)
+            .and_then(|value| value.binding.as_ref())
+        {
+            return Ok(binding.clone());
+        }
+        let schema = self.definition(name)?;
+        self.enter_reference(name)?;
+        let value = self.expression(&schema)?;
+        self.visiting.remove(name);
+        let accepts_null = self.accepts_null(&schema);
+        let binding = self.declare("$reference", value);
+        self.references.insert(
+            name,
+            ResolvedReference {
+                binding: Some(binding.clone()),
+                accepts_null,
+            },
+        );
+        Ok(binding)
+    }
+
+    fn declare(&mut self, prefix: &str, value: Expression<'ast>) -> String {
+        let binding = format!("{prefix}{}", self.declarations.len());
+        self.declarations
+            .push(self.syntax.constant(&binding, value));
+        binding
+    }
+
+    fn expression(
+        &mut self,
+        schema: &ContractSchema<'contract>,
+    ) -> Result<Expression<'ast>, EmitError> {
+        let syntax = self.syntax;
+        match schema {
+            ContractSchema::String => Ok(syntax.zod("string", [])),
+            ContractSchema::StringMatching(pattern) => {
+                Ok(syntax.string_matching(pattern.source, pattern.flags))
+            }
+            ContractSchema::Text { pattern, bounds } => {
+                validate_lengths("text", *bounds)?;
+                Ok(syntax.contract_text(pattern.map(|validated| validated.0), *bounds))
+            }
+            ContractSchema::Boolean => Ok(syntax.zod("boolean", [])),
+            ContractSchema::Number { kind, bounds } => {
+                validate_number_bounds(*bounds)?;
+                Ok(syntax.contract_number(*kind, *bounds))
+            }
+            ContractSchema::Literal(literal) => {
+                Ok(syntax.zod("literal", [literal_value(syntax, *literal)?]))
+            }
+            ContractSchema::Enum(values) => enum_expression(syntax, values),
+            ContractSchema::Array { element, bounds } => {
+                validate_lengths("array", *bounds)?;
+                Ok(syntax.contract_array(self.expression(element)?, *bounds))
+            }
+            ContractSchema::UniqueArray { element, bounds } => {
+                validate_lengths("array", *bounds)?;
+                self.support
+                    .extend([RuntimeSupport::JsonKey, RuntimeSupport::Preserve]);
+                let array = syntax.contract_array(self.expression(element)?, *bounds);
+                Ok(syntax.unique_array(array))
+            }
+            ContractSchema::AnyOf(items) => self.combination("union", items),
+            ContractSchema::OneOf(items) => self.combination("xor", items),
+            ContractSchema::AllOf(items) => self.conjunction(items),
+            ContractSchema::Constrained { shape, predicate } => {
+                self.support.insert(RuntimeSupport::Preserve);
+                Ok(syntax.preserve_value(self.expression(shape)?, self.predicate(predicate)?))
+            }
+            ContractSchema::Formatted(format) => {
+                self.support.insert(RuntimeSupport::Format);
+                let name = match format {
+                    ContractFormat::Uri => "uri",
+                    ContractFormat::DateTime => "date-time",
+                };
+                Ok(syntax.formatted_value(name))
+            }
+            ContractSchema::Reference(name) => {
+                self.support.insert(RuntimeSupport::Preserve);
+                Ok(syntax.identifier(&self.reference(name)?))
+            }
+            ContractSchema::Nullable(inner) => Ok(nullable(syntax, self.expression(inner)?, true)),
+            ContractSchema::Object { fields, closure } => self.object(fields, *closure),
+        }
+    }
+
+    fn object(
+        &mut self,
+        fields: &[ContractField<'contract>],
+        closure: ObjectClosure,
+    ) -> Result<Expression<'ast>, EmitError> {
+        self.support.insert(RuntimeSupport::OwnFields);
+        let syntax = self.syntax;
+        let mut names = BTreeSet::new();
+        let mut properties = syntax.vector();
+        for field in fields {
+            if field.name == "__proto__" || !names.insert(field.name) {
+                return Err(invalid(format!(
+                    "Invalid or duplicate field {:?}",
+                    field.name
+                )));
+            }
+            let expression = self.expression(&field.schema)?;
+            if self.accepts_null(&field.schema) {
+                return Err(invalid(format!(
+                    "Use the nullable setting on field {:?}",
+                    field.name
+                )));
+            }
+            let value = nullable(syntax, expression, field.nullable);
+            let value = if field.presence == FieldPresence::Optional {
+                syntax.method(value, "optional")
+            } else {
+                value
+            };
+            properties.push(syntax.literal_property(field.name, value));
+        }
+        let method = match closure {
+            ObjectClosure::Open => "looseObject",
+            ObjectClosure::Closed => "strictObject",
+        };
+        Ok(syntax.own_object(syntax.zod(method, [syntax.object(properties)])))
+    }
+
+    fn accepts_null(&self, schema: &ContractSchema<'contract>) -> bool {
+        // Check after expression compilation has validated the reference graph.
+        match schema {
+            ContractSchema::Nullable(_) => true,
+            ContractSchema::Reference(name) => self
+                .references
+                .get(name)
+                .is_some_and(|reference| reference.accepts_null),
+            ContractSchema::AnyOf(items) => items.iter().any(|item| self.accepts_null(item)),
+            ContractSchema::OneOf(items) => {
+                items
+                    .iter()
+                    .filter(|item| self.accepts_null(item))
+                    .take(2)
+                    .count()
+                    == 1
+            }
+            ContractSchema::AllOf(items) => items.iter().all(|item| self.accepts_null(item)),
+            ContractSchema::Constrained { shape, predicate } => {
+                self.accepts_null(shape) && self.predicate_accepts_null(predicate)
+            }
+            _ => false,
+        }
+    }
+
+    fn predicate_accepts_null(&self, predicate: &ContractPredicate<'contract>) -> bool {
+        match predicate {
+            ContractPredicate::Schema(schema) => self.accepts_null(schema),
+            ContractPredicate::All(rules) => {
+                rules.iter().all(|rule| self.predicate_accepts_null(rule))
+            }
+            ContractPredicate::Any(rules) => {
+                rules.iter().any(|rule| self.predicate_accepts_null(rule))
+            }
+            ContractPredicate::One(rules) => {
+                rules
+                    .iter()
+                    .filter(|rule| self.predicate_accepts_null(rule))
+                    .take(2)
+                    .count()
+                    == 1
+            }
+            ContractPredicate::Not(rule) => !self.predicate_accepts_null(rule),
+            ContractPredicate::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                if self.predicate_accepts_null(condition) {
+                    self.predicate_accepts_null(then)
+                } else {
+                    otherwise.is_none_or(|rule| self.predicate_accepts_null(rule))
+                }
+            }
+            ContractPredicate::Present(_)
+            | ContractPredicate::Absent(_)
+            | ContractPredicate::Field { .. } => false,
+        }
+    }
+
+    fn combination(
+        &mut self,
+        method: &str,
+        items: &[ContractSchema<'contract>],
+    ) -> Result<Expression<'ast>, EmitError> {
+        self.support.insert(RuntimeSupport::Preserve);
+        let syntax = self.syntax;
+        let schemas = items
+            .iter()
+            .map(|item| self.expression(item))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut schemas = schemas.into_iter();
+        let first = schemas
+            .next()
+            .ok_or_else(|| invalid(format!("Empty contract {method}")))?;
+        Ok(syntax.zod(
+            method,
+            [syntax.array(std::iter::once(first).chain(schemas))],
+        ))
+    }
+
+    fn conjunction(
+        &mut self,
+        shapes: &[ContractSchema<'contract>],
+    ) -> Result<Expression<'ast>, EmitError> {
+        self.support.insert(RuntimeSupport::Preserve);
+        let mut branches = Vec::new();
+        let mut visited = BTreeSet::new();
+        self.conjuncts(shapes, &mut visited, &mut branches)?;
+        Ok(self.syntax.contract_conjunction(&branches))
+    }
+
+    fn conjuncts(
+        &mut self,
+        shapes: &[ContractSchema<'contract>],
+        visited: &mut BTreeSet<&'contract str>,
+        branches: &mut Vec<String>,
+    ) -> Result<(), EmitError> {
+        if shapes.is_empty() {
+            return Err(invalid("Empty contract conjunction".to_owned()));
+        }
+        for shape in shapes {
+            match shape {
+                ContractSchema::AllOf(members) => {
+                    self.conjuncts(members, visited, branches)?;
+                }
+                ContractSchema::Reference(name) => {
+                    if self.visiting.contains(name) {
+                        return Err(invalid(format!("Recursive contract reference {name:?}")));
+                    }
+                    if !visited.insert(name) {
+                        continue;
+                    }
+                    self.conjunct_reference(name, visited, branches)?;
+                }
+                _ => {
+                    let expression = self.expression(shape)?;
+                    branches.push(self.declare("$conjunct", expression));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn conjunct_reference(
+        &mut self,
+        name: &'contract str,
+        visited: &mut BTreeSet<&'contract str>,
+        branches: &mut Vec<String>,
+    ) -> Result<(), EmitError> {
+        let schema = self.definition(name)?;
+        let members = match &schema {
+            ContractSchema::AllOf(members) => *members,
+            ContractSchema::Reference(_) => std::slice::from_ref(&schema),
+            _ => {
+                branches.push(self.reference(name)?);
+                return Ok(());
+            }
+        };
+        self.enter_reference(name)?;
+        self.conjuncts(members, visited, branches)?;
+        self.visiting.remove(name);
+        let accepts_null = self.accepts_null(&schema);
+        self.references.entry(name).or_insert(ResolvedReference {
+            binding: None,
+            accepts_null,
+        });
+        Ok(())
+    }
+
+    fn checked(
+        &mut self,
+        schema: &ContractSchema<'contract>,
+    ) -> Result<Expression<'ast>, EmitError> {
+        let expression = self.expression(schema)?;
+        let name = self.declare("$check", expression);
+        Ok(self.syntax.identifier(&name))
+    }
+
+    fn predicate(
+        &mut self,
+        predicate: &ContractPredicate<'contract>,
+    ) -> Result<Expression<'ast>, EmitError> {
+        let syntax = self.syntax;
+        match predicate {
+            ContractPredicate::Schema(schema) => {
+                Ok(syntax.schema_matches(self.checked(schema)?, syntax.identifier("value")))
+            }
+            ContractPredicate::All(rules) => {
+                let rules = rules
+                    .iter()
+                    .map(|rule| self.predicate(rule))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(syntax.all_rules(rules))
+            }
+            ContractPredicate::Any(rules) => {
+                let rules = rules
+                    .iter()
+                    .map(|rule| self.predicate(rule))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(syntax.any_rule(rules))
+            }
+            ContractPredicate::One(rules) => {
+                let rules = rules
+                    .iter()
+                    .map(|rule| self.predicate(rule))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(syntax.one_rule(rules))
+            }
+            ContractPredicate::Not(rule) => Ok(syntax.not_rule(self.predicate(rule)?)),
+            ContractPredicate::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                let fallback = otherwise.map_or_else(
+                    || Ok(syntax.boolean_value(true)),
+                    |rule| self.predicate(rule),
+                )?;
+                Ok(syntax.conditional_rule(
+                    self.predicate(condition)?,
+                    self.predicate(then)?,
+                    fallback,
+                ))
+            }
+            ContractPredicate::Present(name) => Ok(syntax.field_present(name)),
+            ContractPredicate::Absent(name) => Ok(syntax.field_absent(name)),
+            ContractPredicate::Field {
+                name,
+                presence,
+                schema,
+            } => Ok(syntax.field_rule(
+                name,
+                *presence == FieldPresence::Optional,
+                self.checked(schema)?,
+            )),
+        }
     }
 }
 

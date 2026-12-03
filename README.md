@@ -26,7 +26,25 @@ The [normalized contract example](examples/normalized_contract.rs) shows an opti
 
 The contract also supports booleans, finite numbers, integers, scalar literals, string enums, and lists. Numeric and list bounds are inclusive. Integers follow JavaScript's finite integral representation without a GraphQL 32-bit or JavaScript safe-integer cap. String-length constraints count Unicode code points and can be combined with an ECMAScript pattern. Pass the consumer's ECMAScript validator to `ValidatedPattern::new` to check the exact source and flags before constructing a constrained text node. The example uses Bun's `RegExp` constructor.
 
-The [structured-values example](examples/contract_values.rs) projects the published Footprint Configuration Names payload and exercises additional constraints on synthetic values. Its witness checks the generated type and compares the Zod validator against the published JSON Schema with AJV. See the wider [compound-constraint follow-up](https://github.com/flyingrobots/wesley-zod/issues/9).
+The [structured-values example](examples/contract_values.rs) projects the published Footprint Configuration Names payload and exercises additional constraints on synthetic values. Its witness checks the generated type and compares the Zod validator against the published JSON Schema with AJV.
+
+Use `emit_contract_document_zod` to supply local non-recursive definitions and a format checker. It supports conjunction, inclusive and exact-one alternatives, predicates with negation and conditionals, and arrays whose items must be distinct as JSON values. Field predicates specify whether omission passes. Constrained schemas use the original input for check-only branches and preserve accepted JSON values. Build the generated compound module with Zod 4.6.7. For formats, provide a module with a named `checkFormat(format, value): boolean` export accepting `uri` and `date-time`. The example uses AJV 2020-12 and ajv-formats 3.0.1.
+
+The compound and structured witnesses cover the primitive and compound inventory from the nine published Footprint formats. Footprint owns end-to-end generation and parity for each complete payload.
+
+The emitter checks each distinct branch in a conjunction against the original input. References shared through nested conjunctions reuse a single check. Exact-one alternatives evaluate their matching branches separately.
+
+| Format | Representative exercises |
+| --- | --- |
+| Blast radius | Required and optional triggers, Boolean literal predicates, conjunction and negation |
+| Comment | Booleans, scalar literals, nullable values and exact patterns |
+| Composition | Inclusive numeric and array bounds, named references, overlapping alternatives |
+| Configuration Names | Captured CLI payload, nested arrays, enums, integer lines, presence and nullability |
+| Dependency Registry | URI validation, string or integer references |
+| Landing | Open and closed objects, Boolean values |
+| Overlap | Unavailable reason and forbidden stack, lexical file count, object and primitive uniqueness, date-time |
+| Persisted Formats | Inclusive branches for hunk evidence |
+| Revert Scenarios | Exact-one branches selected by literal checkpoints |
 
 ## Supported IR
 

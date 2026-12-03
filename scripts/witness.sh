@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$repo"
-cargo build --locked --bin wesley-zod --example reference --example normalized_contract --example contract_values
+cargo build --locked --bin wesley-zod --example reference --example normalized_contract --example contract_values --example compound_contract
 case_dir=$(mktemp -d "$repo/target/wesley-zod-witness.XXXXXX")
 generator="$repo/target/debug/wesley-zod"
 reference="$repo/target/debug/examples/reference"
@@ -61,6 +61,20 @@ for pattern in '' '/' $'\n' '\p{Letter}'; do
 done
 "$repo/target/debug/examples/contract_values" pattern 'x{9007199254740992}' '' > "$case_dir/constructor-pattern.ts"
 bun "$case_dir/constructor-pattern.ts"
+
+"$repo/target/debug/examples/compound_contract" > "$case_dir/compound-contract.zod.ts"
+"$repo/target/debug/examples/compound_contract" > "$case_dir/compound-contract-repeat.zod.ts"
+cmp "$case_dir/compound-contract.zod.ts" "$case_dir/compound-contract-repeat.zod.ts"
+cp tests/compound-contract.witness.ts tests/contract-formats.ts "$case_dir/"
+check "$case_dir/compound-contract.witness.ts"
+bun "$case_dir/compound-contract.witness.ts"
+"$repo/target/debug/examples/compound_contract" open > "$case_dir/open-reference.zod.ts"
+"$repo/target/debug/examples/compound_contract" shared > "$case_dir/shared-reference.zod.ts"
+test "$(grep -Fc "\$reference0" "$case_dir/shared-reference.zod.ts")" -eq 2
+"$repo/target/debug/examples/compound_contract" mixed > "$case_dir/mixed-reference.zod.ts"
+cp tests/reference-contract.witness.ts "$case_dir/"
+check "$case_dir/reference-contract.witness.ts"
+bun "$case_dir/reference-contract.witness.ts"
 
 mkdir -- "$case_dir/mutation"
 cp "$case_dir/model.zod.ts" "$case_dir/mutation/"
