@@ -1,0 +1,43 @@
+{
+  "version": "1.1.0",
+  "types": [
+    {
+      "name": "Node",
+      "kind": "OBJECT",
+      "fields": [
+        {"name": "name", "type": {"base": "String", "nullable": false, "isList": false}, "directives": {}},
+        {"name": "children", "type": {"base": "Node", "nullable": false, "isList": true, "listItemNullable": false}, "directives": {}}
+      ],
+      "directives": {}
+    },
+    {"name": "KindA", "kind": "ENUM", "enumValues": ["a"], "directives": {}},
+    {"name": "KindB", "kind": "ENUM", "enumValues": ["b"], "directives": {}},
+    {
+      "name": "A",
+      "kind": "OBJECT",
+      "fields": [
+        {"name": "kind", "type": {"base": "KindA", "nullable": false, "isList": false}, "directives": {}},
+        {"name": "value", "type": {"base": "Node", "nullable": true, "isList": false}, "directives": {}}
+      ],
+      "directives": {}
+    },
+    {
+      "name": "B",
+      "kind": "OBJECT",
+      "fields": [
+        {"name": "kind", "type": {"base": "KindB", "nullable": false, "isList": false}, "directives": {}},
+        {"name": "value", "type": {"base": "Int", "nullable": false, "isList": false}, "directives": {}}
+      ],
+      "directives": {}
+    },
+    {"name": "Choice", "kind": "UNION", "unionMembers": ["A", "B"], "directives": {}},
+    {
+      "name": "Filter",
+      "kind": "INPUT_OBJECT",
+      "fields": [
+        {"name": "search", "type": {"base": "String", "nullable": true, "isList": false}, "directives": {}}
+      ],
+      "directives": {}
+    }
+  ]
+}
