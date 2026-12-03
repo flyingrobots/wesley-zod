@@ -40,3 +40,13 @@ class RecordInput {
 }
 
 assert.deepEqual(Query.parse(new RecordInput()), { box: validBox });
+
+const updatingAccessor = globalThis.Object.defineProperty({}, "text", {
+  configurable: true,
+  get() {
+    globalThis.Object.defineProperty(this, "text", { value: "next", configurable: false });
+    return "first";
+  },
+});
+assert.deepEqual(Search.parse(updatingAccessor), { text: "first" });
+assert.equal(updatingAccessor.text, "next");
