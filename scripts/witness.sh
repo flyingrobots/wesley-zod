@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$repo"
-cargo build --locked --bin wesley-zod --example reference --example normalized_contract --example contract_values --example compound_contract
+cargo build --locked --bin wesley-zod --example reference --example normalized_contract --example contract_values --example compound_contract --example recursive_contract
 case_dir=$(mktemp -d "$repo/target/wesley-zod-witness.XXXXXX")
 generator="$repo/target/debug/wesley-zod"
 reference="$repo/target/debug/examples/reference"
@@ -75,6 +75,13 @@ test "$(grep -Fc "\$reference0" "$case_dir/shared-reference.zod.ts")" -eq 2
 cp tests/reference-contract.witness.ts "$case_dir/"
 check "$case_dir/reference-contract.witness.ts"
 bun "$case_dir/reference-contract.witness.ts"
+
+"$repo/target/debug/examples/recursive_contract" > "$case_dir/recursive-contract.zod.ts"
+"$repo/target/debug/examples/recursive_contract" > "$case_dir/recursive-contract-repeat.zod.ts"
+cmp "$case_dir/recursive-contract.zod.ts" "$case_dir/recursive-contract-repeat.zod.ts"
+cp tests/recursive-contract.witness.ts tests/fixtures/recursive-contract.types.ts "$case_dir/"
+check "$case_dir/recursive-contract.witness.ts"
+bun "$case_dir/recursive-contract.witness.ts"
 
 mkdir -- "$case_dir/mutation"
 cp "$case_dir/model.zod.ts" "$case_dir/mutation/"

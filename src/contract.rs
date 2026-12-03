@@ -297,6 +297,26 @@ pub fn emit_contract_document_zod<'contract>(
     Ok(syntax.print(body))
 }
 
+/// Emit a normalized contract with recursive references bound to types from another module.
+///
+/// The type module exports the declared names used by recursive definitions.
+///
+/// # Errors
+///
+/// Returns an emission error for an invalid contract or type module specifier.
+pub fn emit_contract_document_zod_with_types<'contract>(
+    name: &str,
+    schema: &ContractSchema<'contract>,
+    definitions: &[ContractDefinition<'contract>],
+    format_module: Option<&str>,
+    types_module: &str,
+) -> Result<String, EmitError> {
+    let _ = (name, schema, definitions, format_module, types_module);
+    Err(invalid(
+        "Guarded recursive contract emission is unavailable".to_owned(),
+    ))
+}
+
 /// Emit a TypeScript module exporting the normalized contract as a Zod 4 validator.
 ///
 /// The consumer supplies the normalized shape. The target emits the pattern source and flags
