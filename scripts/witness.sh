@@ -82,6 +82,14 @@ cmp "$case_dir/recursive-contract.zod.ts" "$case_dir/recursive-contract-repeat.z
 cp tests/recursive-contract.witness.ts tests/fixtures/recursive-contract.types.ts "$case_dir/"
 check "$case_dir/recursive-contract.witness.ts"
 bun "$case_dir/recursive-contract.witness.ts"
+mkdir -- "$case_dir/recursive-mismatch"
+cp "$case_dir/recursive-contract.zod.ts" "$case_dir/recursive-mismatch/"
+sed 's/value: string/value: number/' "$case_dir/recursive-contract.types.ts" > "$case_dir/recursive-mismatch/recursive-contract.types.ts"
+if check "$case_dir/recursive-mismatch/recursive-contract.zod.ts" > "$case_dir/recursive-mismatch/compiler.log" 2>&1; then
+  echo "Strict TypeScript accepted a mismatched recursive type" >&2
+  exit 1
+fi
+grep -qF "Type 'false' does not satisfy the constraint 'true'" "$case_dir/recursive-mismatch/compiler.log"
 
 mkdir -- "$case_dir/mutation"
 cp "$case_dir/model.zod.ts" "$case_dir/mutation/"
