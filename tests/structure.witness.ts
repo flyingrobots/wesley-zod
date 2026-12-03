@@ -26,3 +26,16 @@ const unrelatedAccessor = globalThis.Object.defineProperty({ box: validBox }, "i
   enumerable: true,
 });
 assert.equal(Query.safeParse(unrelatedAccessor).success, true, "unknown getters are not evaluated");
+
+class RecordInput {
+  #box = validBox;
+
+  constructor() {
+    globalThis.Object.defineProperty(this, "box", {
+      enumerable: true,
+      get: function (this: RecordInput) { return this.#box; },
+    });
+  }
+}
+
+assert.deepEqual(Query.parse(new RecordInput()), { box: validBox });
