@@ -174,6 +174,35 @@ const DOCUMENT: Shape<'static> = closed(&[
             predicate: &Rule::One(&[Rule::Present("left"), Rule::Present("right")]),
         },
     ),
+    optional(
+        "policy",
+        Shape::Constrained {
+            shape: &Shape::String,
+            predicate: &Rule::Not(&Rule::Schema(&literal("blocked"))),
+        },
+    ),
+    optional(
+        "deep",
+        Shape::UniqueArray {
+            element: &Shape::AnyOf(&[
+                Shape::Object {
+                    fields: &[],
+                    closure: ObjectClosure::Open,
+                },
+                Shape::Array {
+                    element: &Shape::Nullable(&Shape::String),
+                    bounds: LengthBounds {
+                        minimum: None,
+                        maximum: None,
+                    },
+                },
+            ]),
+            bounds: LengthBounds {
+                minimum: None,
+                maximum: None,
+            },
+        },
+    ),
 ]);
 const DEFINITIONS: [ContractDefinition<'static>; 2] = [
     ContractDefinition {

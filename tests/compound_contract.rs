@@ -84,3 +84,28 @@ fn missing_format_checker_and_unknown_mode_are_diagnostics() {
             .contains("Missing contract format checker module")
     }));
 }
+
+#[test]
+fn a_reference_cannot_override_field_nullability() {
+    let definitions = [ContractDefinition {
+        name: "NullableText",
+        schema: ContractSchema::Nullable(&ContractSchema::String),
+    }];
+    let fields = [wesley_zod::ContractField {
+        name: "label",
+        schema: ContractSchema::Reference("NullableText"),
+        presence: wesley_zod::FieldPresence::Required,
+        nullable: false,
+    }];
+    let schema = ContractSchema::Object {
+        fields: &fields,
+        closure: wesley_zod::ObjectClosure::Closed,
+    };
+    let result = emit_contract_document_zod("Model", &schema, &definitions, None);
+    assert!(
+        result.as_ref().is_err_and(|error| error
+            .to_string()
+            .contains("Use the nullable setting on field \"label\"")),
+        "{result:?}"
+    );
+}

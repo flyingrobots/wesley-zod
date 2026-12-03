@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- Emit compound normalized Zod contracts with check-only predicates, local named references, JSON-value uniqueness, and consumer-selected URI and date-time validation (flyingrobots/wesley-zod#9).
+
 - Emit Zod 4 validators for normalized booleans, bounded numbers and integers, scalar literals, Unicode string lengths, string enums, and lists with cardinality bounds (flyingrobots/wesley-zod#8).
 
 - Emit Zod 4 validators from normalized consumer contracts with independent presence and nullability, object closure, and ECMAScript pattern flags (flyingrobots/wesley-zod#6).

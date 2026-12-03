@@ -72,6 +72,11 @@ const reference = checkedAjv().compile({
       type: "object", additionalProperties: false, properties: { left: text, right: text },
       oneOf: [{ required: ["left"] }, { required: ["right"] }],
     },
+    policy: { type: "string", not: { const: "blocked" } },
+    deep: {
+      type: "array", uniqueItems: true,
+      items: { anyOf: [{ type: "object" }, { type: "array", items: { type: ["string", "null"] } }] },
+    },
   },
   $defs: {
     payload: { anyOf: [{ type: "string" }, integer] },
@@ -143,6 +148,11 @@ const cases: [string, Record<string, unknown>, boolean][] = [
   ["present false trigger selects else", { gated: { enabled: false } }, true],
   ["exclusive predicate accepts one field", { guard: { left: "one" } }, true],
   ["exclusive predicate rejects two fields", { guard: { left: "one", right: "two" } }, false],
+  ["schema predicate rejects forbidden literal", { policy: "blocked" }, false],
+  ["schema predicate accepts the other string", { policy: "open" }, true],
+  ["nested object key order is irrelevant", { deep: [{ checked: { a: 1, b: 2 } }, { checked: { b: 2, a: 1 } }] }, false],
+  ["array element order is significant", { deep: [["a", null], [null, "a"]] }, true],
+  ["a shape-discarded property stays in accepted input", { deep: [JSON.parse('{"__proto__": {"flag": 1}}')] }, true],
 ];
 
 for (const [label, updates, expected] of cases) {
