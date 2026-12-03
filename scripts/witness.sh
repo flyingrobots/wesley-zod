@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+cd -- "$repo"
+cargo build --locked --bin wesley-zod --example reference
+case_dir=$(mktemp -d "$repo/target/wesley-zod-witness.XXXXXX")
+generator="$repo/target/debug/wesley-zod"
+reference="$repo/target/debug/examples/reference"
+compiler="$repo/node_modules/.bin/tsc"
+check() {
+  "$compiler" --strict --noEmit --module NodeNext --moduleResolution NodeNext --target ES2022 "$@"
+}
+
+cp tests/model.witness.ts "$case_dir/"
+"$reference" typescript tests/fixtures/model.json > "$case_dir/model.types.ts"
+"$generator" --types-module ./model.types.js < tests/fixtures/model.json > "$case_dir/model.zod.ts"
+"$generator" --types-module ./model.types.js < tests/fixtures/model.json > "$case_dir/model.second.ts"
+cmp "$case_dir/model.zod.ts" "$case_dir/model.second.ts"
+cmp "$case_dir/model.zod.ts" tests/fixtures/model.zod.ts
+check "$case_dir/model.zod.ts"
+bun "$case_dir/model.witness.ts"
+
+mkdir -- "$case_dir/mutation"
+cp "$case_dir/model.zod.ts" "$case_dir/mutation/"
+sed 's/search?: string/search?: number/' "$case_dir/model.types.ts" > "$case_dir/mutation/model.types.ts"
+if check "$case_dir/mutation/model.zod.ts" > "$case_dir/mutation/compiler.log" 2>&1; then
+  echo "Strict TypeScript accepted a deliberately mutated type" >&2
+  exit 1
+fi
+grep -F "Type 'false' does not satisfy the constraint 'true'" "$case_dir/mutation/compiler.log"
+
+"$reference" ir tests/fixtures/structure.graphql > "$case_dir/structure.ir.json"
+"$reference" typescript "$case_dir/structure.ir.json" > "$case_dir/structure.types.ts"
+"$generator" --types-module ./structure.types.js < "$case_dir/structure.ir.json" > "$case_dir/structure.zod.ts"
+cp tests/structure.witness.ts "$case_dir/"
+check "$case_dir/structure.zod.ts"
+bun "$case_dir/structure.witness.ts"
+
+"$reference" ir tests/fixtures/reserved.graphql > "$case_dir/reserved.ir.json"
+"$reference" typescript "$case_dir/reserved.ir.json" > "$case_dir/reserved.types.ts"
+if check "$case_dir/reserved.types.ts" > "$case_dir/reserved-types.log" 2>&1; then
+  echo "The pinned Wesley TypeScript target unexpectedly supports the reserved binding" >&2
+  exit 1
+fi
+grep -F 'error TS1262' "$case_dir/reserved-types.log"
+if "$generator" --types-module ./reserved.types.js < "$case_dir/reserved.ir.json" > "$case_dir/reserved.zod.ts" 2> "$case_dir/reserved-zod.log"; then
+  echo "The Zod target accepted a reserved binding the TypeScript target cannot emit" >&2
+  exit 1
+fi
+test ! -s "$case_dir/reserved.zod.ts"
+grep -F 'Cannot match the Wesley TypeScript target for GraphQL type "await"' "$case_dir/reserved-zod.log"
+
+if [[ $# -eq 1 ]]; then
+  school_pin=ab1ebe0e0e24be8d3e2c8d635877450c1ee9a76f
+  git -C "$1" archive "$school_pin" server/schema/school.graphql server/core/model.ts | tar -xf - -C "$case_dir"
+  "$reference" ir "$case_dir/server/schema/school.graphql" > "$case_dir/school.ir.json"
+  "$reference" typescript "$case_dir/school.ir.json" > "$case_dir/school.types.ts"
+  "$generator" --types-module ./school.types.js < "$case_dir/school.ir.json" > "$case_dir/school.zod.ts"
+  cp tests/school.witness.ts "$case_dir/"
+  check "$case_dir/school.zod.ts"
+  bun "$case_dir/school.witness.ts"
+fi

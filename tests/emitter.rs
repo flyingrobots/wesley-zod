@@ -51,7 +51,7 @@ fn emits_recursive_objects_discriminated_union_and_inference_checks() {
 fn refuses_an_unsupported_ir_version_without_emitting_source() {
     let generated = emit(r#"{"version":"2.0.0","types":[]}"#, "./model.types");
     assert!(!generated.status.success());
-    assert!(generated.stdout.is_empty());
+    assert_eq!(generated.stdout, Vec::<u8>::new());
     assert!(
         String::from_utf8_lossy(&generated.stderr).contains("Unsupported Wesley IR schema version"),
         "expected the version diagnostic, got {}",

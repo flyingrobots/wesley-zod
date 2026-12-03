@@ -1,0 +1,29 @@
+scalar Payload
+scalar eval
+
+interface Item {
+  label: String!
+}
+
+type Box implements Item {
+  label: String!
+  payload: Payload!
+  matrix: [[Int]!]!
+}
+
+type Chain {
+  id: ID!
+  rest: ChainLink
+}
+
+type ChainLink {
+  next: Chain!
+  tag: eval!
+}
+
+union Unkeyed = Box | Chain
+
+input Search {
+  text: String
+  filters: [[String!]!]
+}

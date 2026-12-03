@@ -1,34 +1,54 @@
-# wesley-zod
+# Wesley Zod
 
-A [Wesley](https://github.com/flyingrobots/wesley) target that emits Zod 4 schemas, one per type, whose `z.infer` equals the wesley-typescript type for the same IR.
+This target emits Zod 4 schemas for each declared type in a published [Wesley](https://github.com/flyingrobots/wesley) L1 IR document. The generated file checks that the inferred type of each validator is assignable both ways to its matching type from Wesley’s TypeScript emitter.
 
-Wesley compiles GraphQL SDL into an intermediate representation (IR), and does nothing else: it attaches no meaning to any directive and runs no targets. Every output language is its own repository, a standalone program and library that reads the IR (`wesley schema lower --json`). This one is a **generic** target: it understands no directives and emits plain GraphQL, and it is the language tooling other targets (such as [wesley-parley](https://github.com/flyingrobots/wesley-parley)) render through. The decisions are recorded in flyingrobots/parley#116 and flyingrobots/wesley#882.
+## Generate schemas
 
-## Status
+Build the target with Cargo. Give it a JSON document from Wesley on standard input and a module specifier for the matching TypeScript output. The target writes TypeScript on standard output. This example uses the installed `wesley` CLI from release `v0.4.0-alpha.2` and the same SDL for both emitters.
 
-Not started, deliberately. Parley's plan (flyingrobots/parley#116) needs nothing from this target: Parley's readers validate with JSON Schema, and its TypeScript types come from [wesley-parley](https://github.com/flyingrobots/wesley-parley) through [wesley-typescript](https://github.com/flyingrobots/wesley-typescript). The first consumer is School (flyingrobots/school#33); issue #1 is the plan. When work starts it builds on wesley-typescript's swc syntax crate (`crates/wesley-typescript-syntax`), which already gives the tree and printer this target needs.
+```bash
+wesley emit typescript --schema model.graphql --out model.types.ts
+wesley schema lower --schema model.graphql --json |
+  cargo run --locked -- --types-module ./model.types.js > model.zod.ts
+```
 
-## Where it comes from
+Import a named schema from `model.zod.ts` to parse a value. Compile the generated files with `tsc --strict` and Zod 4 available. The checks compare the emitted declarations at compile time and add no runtime code.
 
-The plan is issue #1 (transferred from flyingrobots/wesley#872). flyingrobots/wesley#586 decided that Zod lives outside Wesley. Its first consumer is School (flyingrobots/school#33).
+## Supported IR
 
-## How it generates code
+The target reads IR 1.0.0 and 1.1.0 through `wesley-ir` 0.4.0-alpha.2 from crates.io. Unsupported wire versions and invalid declarations produce a diagnostic on standard error and exit with status 1. The GraphQL name `await` is refused because the pinned TypeScript emitter generates an invalid top-level type for it. [Upstream issue](https://github.com/flyingrobots/wesley-typescript/issues/9)
 
-The output is built as a syntax tree of the target language and printed by that language's printer. There is no string templating and no regex anywhere in the generator.
-
-| Concern | Choice |
+| IR | Generated validator |
 | --- | --- |
-| Written in | Rust (stable) |
-| Syntax tree | `oxc_ast`, through the TypeScript tooling of [wesley-typescript](https://github.com/flyingrobots/wesley-typescript) |
-| Printer | `oxc_codegen` |
-| Checked by | the TypeScript compiler on every golden file, including a check that each `z.infer` is assignable both ways to the wesley-typescript type |
+| Objects, interfaces, and input objects | Zod objects with named fields and inherited interface fields |
+| Nullable fields and nested lists | Nullability at each IR level. Nullable input fields also permit omission, matching the TypeScript emitter |
+| Enums | Zod enums over GraphQL values, including single-value enums |
+| Unions | Discriminated unions when every member has a required enum field with disjoint values. Other multi-member unions use `z.union` |
+| References | Direct references to initialized schemas and `z.lazy` for forward and recursive references |
+| GraphQL scalars | String and ID as strings, Boolean as boolean, Float as finite number, and Int as signed 32-bit integer |
+| Custom scalars | `z.unknown()`, matching the TypeScript emitter’s `unknown` |
 
-Rules every change keeps:
+_Table 1. Structural validation emitted from the published IR._
 
-- **No code as strings.** A generated identifier, literal or comment enters the output as a node of the tree, never by concatenating source text. Escaping is the printer's job.
-- **Golden output is checked by the real toolchain.** Every golden file is compiled or type-checked in CI by the toolchain named above, not only compared byte for byte.
-- **Deterministic to the byte.** The same IR and options give the same bytes on every machine. CI runs the generator twice and compares.
-- **The IR is the only input.** The target reads the published IR (flyingrobots/wesley#881) and never depends on Wesley's internals.
+Directive applications are opaque data in this generic target. The published IR carries their syntax, and the canonical constraint proposal was closed after the decision to leave directive meaning to consumer targets. Runtime patterns, ranges, refinements, transforms, custom scalar semantics, and wire aliases require the corresponding consumer contract. The generator follows the TypeScript target's handling of input shape and leaves default application to the GraphQL layer. [Constraint decision](https://github.com/flyingrobots/wesley/issues/857) · [External target decision](https://github.com/flyingrobots/wesley/issues/882)
+
+## Verify the emitter
+
+```bash
+bun install --frozen-lockfile --ignore-scripts
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+scripts/witness.sh
+```
+
+The witness uses the published Wesley lowerer and TypeScript emitter from release `0.4.0-alpha.2`. It checks the golden output byte-for-byte, renders the same IR twice, compiles the results with TypeScript, and exercises the emitted validators in Bun. A deliberate change to the independently emitted TypeScript type triggers a compiler error.
+
+Pass a School checkout to `scripts/witness.sh` to run the School playback. The script reads an immutable commit from that checkout and leaves its files untouched. It lowers the original School SDL and compiles all 63 generated schema checks against the TypeScript emitter. The runtime comparison replays the cases from School’s decision-note edge test and adds UUID and discriminator controls. Five of 15 outcomes agree. The generated structural schemas accept ten cases the handwritten schemas reject because the SDL omits constraints for UUIDs, rules, text, evidence, or related fields. Keep the handwritten School validators where those constraints are required. [School SDL](https://github.com/flyingrobots/school/blob/ab1ebe0e0e24be8d3e2c8d635877450c1ee9a76f/server/schema/school.graphql) · [School tests](https://github.com/flyingrobots/school/blob/ab1ebe0e0e24be8d3e2c8d635877450c1ee9a76f/server/core/school.test.ts)
+
+## Code generation
+
+The target builds a TypeScript module as an `oxc_ast` tree and prints it with `oxc_codegen`. Identifiers, expressions, types, and literals are AST nodes. The compiler and the TypeScript target are dependencies of the verification harness. The target itself depends on the published IR types.
 
 ## License
 
