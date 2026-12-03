@@ -154,6 +154,13 @@ const DOCUMENT: Shape<'static> = closed(&[
         ]),
     ),
     optional(
+        "closed_intersection",
+        Shape::AllOf(&[
+            closed(&[required("left", INTEGER)]),
+            closed(&[required("right", TEXT)]),
+        ]),
+    ),
+    optional(
         "gated",
         Shape::Constrained {
             shape: &closed(&[

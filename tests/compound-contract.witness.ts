@@ -62,6 +62,12 @@ const reference = checkedAjv().compile({
         { type: "object", required: ["right"], properties: { right: text } },
       ],
     },
+    closed_intersection: {
+      allOf: [
+        { type: "object", additionalProperties: false, required: ["left"], properties: { left: integer } },
+        { type: "object", additionalProperties: false, required: ["right"], properties: { right: text } },
+      ],
+    },
     gated: {
       type: "object", additionalProperties: false,
       properties: { enabled: { type: "boolean" }, message: text },
@@ -144,6 +150,7 @@ const cases: [string, Record<string, unknown>, boolean][] = [
   ["two shape union members accept", { exclusive: "ambiguous" }, false],
   ["scalar needs compatible union branch", { exclusive: 23 }, false],
   ["conjunction requires second branch", { intersection: { left: 1 } }, false],
+  ["a closed conjunction must pass both branches independently", { closed_intersection: { left: 1, right: "item" } }, false],
   ["optional conditional trigger vacuously matches", { gated: {} }, false],
   ["present false trigger selects else", { gated: { enabled: false } }, true],
   ["exclusive predicate accepts one field", { guard: { left: "one" } }, true],

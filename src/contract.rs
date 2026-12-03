@@ -424,7 +424,7 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
             }
             ContractSchema::AnyOf(items) => self.combination("union", items),
             ContractSchema::OneOf(items) => self.combination("xor", items),
-            ContractSchema::AllOf(items) => self.combination("intersection", items),
+            ContractSchema::AllOf(items) => self.conjunction(items),
             ContractSchema::Constrained { shape, predicate } => {
                 self.support.insert(RuntimeSupport::Preserve);
                 Ok(syntax.preserve_value(self.expression(shape)?, self.predicate(predicate)?))
@@ -513,14 +513,26 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
         let first = schemas
             .next()
             .ok_or_else(|| invalid(format!("Empty contract {method}")))?;
-        Ok(if method == "intersection" {
-            schemas.fold(first, |left, right| syntax.zod(method, [left, right]))
-        } else {
-            syntax.zod(
-                method,
-                [syntax.array(std::iter::once(first).chain(schemas))],
-            )
-        })
+        Ok(syntax.zod(
+            method,
+            [syntax.array(std::iter::once(first).chain(schemas))],
+        ))
+    }
+
+    fn conjunction(
+        &mut self,
+        shapes: &[ContractSchema<'contract>],
+    ) -> Result<Expression<'ast>, EmitError> {
+        if shapes.is_empty() {
+            return Err(invalid("Empty contract conjunction".to_owned()));
+        }
+        self.support.insert(RuntimeSupport::Preserve);
+        let mut branches = Vec::with_capacity(shapes.len());
+        for shape in shapes {
+            let expression = self.expression(shape)?;
+            branches.push(self.declare("$conjunct", expression));
+        }
+        Ok(self.syntax.contract_conjunction(&branches))
     }
 
     fn checked(

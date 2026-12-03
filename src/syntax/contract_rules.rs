@@ -58,17 +58,8 @@ impl<'a> Syntax<'a> {
             self.schema_matches(self.identifier("schema"), self.identifier("value")),
             self.invoke(self.identifier("check"), [self.identifier("value")]),
         );
-        let validate = self.value_arrow(validation, self.boolean_type());
         let output = self.type_ref(Some(ZOD), "output", [self.type_ref(None, "T", [])]);
-        let generic = TSTypeParameterInstantiation::boxed(SPAN, self.collect([output]), &self.ast);
-        let custom = Expression::new_call_expression(
-            SPAN,
-            self.member(self.identifier(ZOD), "custom"),
-            Some(generic),
-            self.collect([Argument::from(validate)]),
-            false,
-            &self.ast,
-        );
+        let custom = self.custom_check(output, validation);
         let wrapper = Expression::new_arrow_function_expression(
             SPAN,
             false,
@@ -79,6 +70,22 @@ impl<'a> Syntax<'a> {
             &self.ast,
         );
         self.constant("$preserve", wrapper)
+    }
+
+    pub(crate) fn contract_conjunction(&self, branches: &[String]) -> Expression<'a> {
+        let output = match branches {
+            [name] => self.inferred(name),
+            _ => TSType::new_ts_intersection_type(
+                SPAN,
+                self.collect(branches.iter().map(|name| self.inferred(name))),
+                &self.ast,
+            ),
+        };
+        let checks = branches
+            .iter()
+            .map(|name| self.schema_matches(self.identifier(name), self.identifier("value")))
+            .collect();
+        self.custom_check(output, self.all_rules(checks))
     }
 
     pub(crate) fn preserve_value(
@@ -225,6 +232,18 @@ impl<'a> Syntax<'a> {
             callee,
             None,
             self.collect(args.into_iter().map(Argument::from)),
+            false,
+            &self.ast,
+        )
+    }
+
+    fn custom_check(&self, output: TSType<'a>, check: Expression<'a>) -> Expression<'a> {
+        let generic = TSTypeParameterInstantiation::boxed(SPAN, self.collect([output]), &self.ast);
+        Expression::new_call_expression(
+            SPAN,
+            self.member(self.identifier(ZOD), "custom"),
+            Some(generic),
+            self.collect([Argument::from(self.value_arrow(check, self.boolean_type()))]),
             false,
             &self.ast,
         )
