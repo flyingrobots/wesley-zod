@@ -189,6 +189,13 @@ const DOCUMENT: Shape<'static> = closed(&[
         },
     ),
     optional(
+        "exclusive_nullable_branches",
+        Shape::OneOf(&[
+            Shape::Nullable(&Shape::String),
+            Shape::Nullable(&Shape::Boolean),
+        ]),
+    ),
+    optional(
         "deep",
         Shape::UniqueArray {
             element: &Shape::AnyOf(&[
@@ -224,13 +231,51 @@ const DEFINITIONS: [ContractDefinition<'static>; 2] = [
         schema: Shape::AnyOf(&[Shape::String, INTEGER]),
     },
 ];
+
+const OPEN_REFERENCE: ContractDefinition<'static> = ContractDefinition {
+    name: "OpenRecord",
+    schema: Shape::Object {
+        fields: &[],
+        closure: ObjectClosure::Open,
+    },
+};
+
+const SHARED_BRANCHES: [ContractDefinition<'static>; 4] = [
+    ContractDefinition {
+        name: "Format",
+        schema: Shape::Formatted(ContractFormat::Uri),
+    },
+    ContractDefinition {
+        name: "Repeated",
+        schema: Shape::AllOf(&[Shape::Reference("Format"), Shape::Reference("Format")]),
+    },
+    ContractDefinition {
+        name: "Left",
+        schema: Shape::AllOf(&[Shape::Reference("Repeated"), Shape::String]),
+    },
+    ContractDefinition {
+        name: "Right",
+        schema: Shape::AllOf(&[Shape::Reference("Repeated"), Shape::String]),
+    },
+];
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let output = emit_contract_document_zod(
-        "CompoundContract",
-        &DOCUMENT,
-        &DEFINITIONS,
-        Some("./contract-formats.js"),
-    )?;
+    const CHECKER: Option<&str> = Some("./contract-formats.js");
+    let output = match std::env::args().nth(1).as_deref() {
+        Some("open") => emit_contract_document_zod(
+            "OpenContract",
+            &Shape::Reference("OpenRecord"),
+            &[OPEN_REFERENCE],
+            None,
+        )?,
+        Some("shared") => emit_contract_document_zod(
+            "SharedContract",
+            &Shape::AllOf(&[Shape::Reference("Left"), Shape::Reference("Right")]),
+            &SHARED_BRANCHES,
+            CHECKER,
+        )?,
+        _ => emit_contract_document_zod("CompoundContract", &DOCUMENT, &DEFINITIONS, CHECKER)?,
+    };
     let mut stdout = io::stdout().lock();
     stdout.write_all(output.as_bytes())?;
     stdout.flush()?;

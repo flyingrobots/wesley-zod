@@ -312,9 +312,14 @@ struct ContractEmitter<'ast, 'syntax, 'contract> {
     syntax: &'syntax Syntax<'ast>,
     definitions: BTreeMap<&'contract str, ContractSchema<'contract>>,
     visiting: BTreeSet<&'contract str>,
-    references: BTreeMap<&'contract str, String>,
+    references: BTreeMap<&'contract str, ResolvedReference>,
     declarations: Vec<Statement<'ast>>,
     support: BTreeSet<RuntimeSupport>,
+}
+
+struct ResolvedReference {
+    binding: String,
+    accepts_null: bool,
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -362,8 +367,8 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
         if !graphql_name(name) {
             return Err(invalid(format!("Invalid contract reference {name:?}")));
         }
-        if let Some(binding) = self.references.get(name) {
-            return Ok(self.syntax.identifier(binding));
+        if let Some(reference) = self.references.get(name) {
+            return Ok(self.syntax.identifier(&reference.binding));
         }
         let schema = self
             .definitions
@@ -375,9 +380,16 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
         }
         let value = self.expression(&schema)?;
         self.visiting.remove(name);
+        let accepts_null = self.accepts_null(&schema);
         let binding = self.declare("$reference", value);
         let identifier = self.syntax.identifier(&binding);
-        self.references.insert(name, binding);
+        self.references.insert(
+            name,
+            ResolvedReference {
+                binding,
+                accepts_null,
+            },
+        );
         Ok(identifier)
     }
 
@@ -437,7 +449,10 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
                 };
                 Ok(syntax.formatted_value(name))
             }
-            ContractSchema::Reference(name) => self.reference(name),
+            ContractSchema::Reference(name) => {
+                self.support.insert(RuntimeSupport::Preserve);
+                self.reference(name)
+            }
             ContractSchema::Nullable(inner) => Ok(nullable(syntax, self.expression(inner)?, true)),
             ContractSchema::Object { fields, closure } => self.object(fields, *closure),
         }
@@ -460,7 +475,7 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
                 )));
             }
             let expression = self.expression(&field.schema)?;
-            if self.explicit_field_null(&field.schema) {
+            if self.accepts_null(&field.schema) {
                 return Err(invalid(format!(
                     "Use the nullable setting on field {:?}",
                     field.name
@@ -481,20 +496,63 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
         Ok(syntax.own_object(syntax.zod(method, [syntax.object(properties)])))
     }
 
-    fn explicit_field_null(&self, schema: &ContractSchema<'contract>) -> bool {
+    fn accepts_null(&self, schema: &ContractSchema<'contract>) -> bool {
         // Check after expression compilation has validated the reference graph.
         match schema {
             ContractSchema::Nullable(_) => true,
             ContractSchema::Reference(name) => self
-                .definitions
+                .references
                 .get(name)
-                .is_some_and(|definition| self.explicit_field_null(definition)),
-            ContractSchema::AnyOf(items) | ContractSchema::OneOf(items) => {
-                items.iter().any(|item| self.explicit_field_null(item))
+                .is_some_and(|reference| reference.accepts_null),
+            ContractSchema::AnyOf(items) => items.iter().any(|item| self.accepts_null(item)),
+            ContractSchema::OneOf(items) => {
+                items
+                    .iter()
+                    .filter(|item| self.accepts_null(item))
+                    .take(2)
+                    .count()
+                    == 1
             }
-            ContractSchema::AllOf(items) => items.iter().all(|item| self.explicit_field_null(item)),
-            ContractSchema::Constrained { shape, .. } => self.explicit_field_null(shape),
+            ContractSchema::AllOf(items) => items.iter().all(|item| self.accepts_null(item)),
+            ContractSchema::Constrained { shape, predicate } => {
+                self.accepts_null(shape) && self.predicate_accepts_null(predicate)
+            }
             _ => false,
+        }
+    }
+
+    fn predicate_accepts_null(&self, predicate: &ContractPredicate<'contract>) -> bool {
+        match predicate {
+            ContractPredicate::Schema(schema) => self.accepts_null(schema),
+            ContractPredicate::All(rules) => {
+                rules.iter().all(|rule| self.predicate_accepts_null(rule))
+            }
+            ContractPredicate::Any(rules) => {
+                rules.iter().any(|rule| self.predicate_accepts_null(rule))
+            }
+            ContractPredicate::One(rules) => {
+                rules
+                    .iter()
+                    .filter(|rule| self.predicate_accepts_null(rule))
+                    .take(2)
+                    .count()
+                    == 1
+            }
+            ContractPredicate::Not(rule) => !self.predicate_accepts_null(rule),
+            ContractPredicate::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                if self.predicate_accepts_null(condition) {
+                    self.predicate_accepts_null(then)
+                } else {
+                    otherwise.is_none_or(|rule| self.predicate_accepts_null(rule))
+                }
+            }
+            ContractPredicate::Present(_)
+            | ContractPredicate::Absent(_)
+            | ContractPredicate::Field { .. } => false,
         }
     }
 
@@ -523,16 +581,50 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
         &mut self,
         shapes: &[ContractSchema<'contract>],
     ) -> Result<Expression<'ast>, EmitError> {
+        self.support.insert(RuntimeSupport::Preserve);
+        let mut branches = Vec::new();
+        let mut visited = BTreeSet::new();
+        self.conjuncts(shapes, &mut visited, &mut branches)?;
+        Ok(self.syntax.contract_conjunction(&branches))
+    }
+
+    fn conjuncts(
+        &mut self,
+        shapes: &[ContractSchema<'contract>],
+        visited: &mut BTreeSet<&'contract str>,
+        branches: &mut Vec<String>,
+    ) -> Result<(), EmitError> {
         if shapes.is_empty() {
             return Err(invalid("Empty contract conjunction".to_owned()));
         }
-        self.support.insert(RuntimeSupport::Preserve);
-        let mut branches = Vec::with_capacity(shapes.len());
         for shape in shapes {
-            let expression = self.expression(shape)?;
+            let expression = match shape {
+                ContractSchema::AllOf(members) => {
+                    self.conjuncts(members, visited, branches)?;
+                    continue;
+                }
+                ContractSchema::Reference(name) => {
+                    if !visited.insert(name) {
+                        continue;
+                    }
+                    let reference = self.reference(name)?;
+                    match self.definitions.get(name).copied() {
+                        Some(ContractSchema::AllOf(members)) => {
+                            self.conjuncts(members, visited, branches)?;
+                            continue;
+                        }
+                        Some(alias @ ContractSchema::Reference(_)) => {
+                            self.conjuncts(&[alias], visited, branches)?;
+                            continue;
+                        }
+                        _ => reference,
+                    }
+                }
+                _ => self.expression(shape)?,
+            };
             branches.push(self.declare("$conjunct", expression));
         }
-        Ok(self.syntax.contract_conjunction(&branches))
+        Ok(())
     }
 
     fn checked(

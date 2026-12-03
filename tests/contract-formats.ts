@@ -13,6 +13,9 @@ const checks = {
   "date-time": ajv.compile({ type: "string", format: "date-time" }),
 };
 
+export let formatCheckCalls = 0;
+
 export function checkFormat(format: keyof typeof checks, value: string): boolean {
+  formatCheckCalls += 1;
   return checks[format](value);
 }

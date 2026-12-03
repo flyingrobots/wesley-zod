@@ -109,3 +109,27 @@ fn a_reference_cannot_override_field_nullability() {
         "{result:?}"
     );
 }
+
+#[test]
+fn exclusive_field_schema_checks_exactly_one_nullable_branch() {
+    use ContractSchema as Shape;
+    let both = [
+        Shape::Nullable(&Shape::String),
+        Shape::Nullable(&Shape::Boolean),
+    ];
+    let one = [Shape::Nullable(&Shape::String), Shape::Boolean];
+    for (alternatives, valid) in [(&both[..], true), (&one[..], false)] {
+        let fields = [wesley_zod::ContractField {
+            name: "selected",
+            schema: Shape::OneOf(alternatives),
+            presence: wesley_zod::FieldPresence::Required,
+            nullable: false,
+        }];
+        let schema = Shape::Object {
+            fields: &fields,
+            closure: wesley_zod::ObjectClosure::Closed,
+        };
+        let result = emit_contract_document_zod("Model", &schema, &[], None);
+        assert_eq!(result.is_ok(), valid, "{result:?}");
+    }
+}

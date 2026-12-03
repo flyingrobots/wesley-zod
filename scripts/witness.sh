@@ -68,6 +68,11 @@ cmp "$case_dir/compound-contract.zod.ts" "$case_dir/compound-contract-repeat.zod
 cp tests/compound-contract.witness.ts tests/contract-formats.ts "$case_dir/"
 check "$case_dir/compound-contract.witness.ts"
 bun "$case_dir/compound-contract.witness.ts"
+"$repo/target/debug/examples/compound_contract" open > "$case_dir/open-reference.zod.ts"
+"$repo/target/debug/examples/compound_contract" shared > "$case_dir/shared-reference.zod.ts"
+cp tests/reference-contract.witness.ts "$case_dir/"
+check "$case_dir/reference-contract.witness.ts"
+bun "$case_dir/reference-contract.witness.ts"
 
 mkdir -- "$case_dir/mutation"
 cp "$case_dir/model.zod.ts" "$case_dir/mutation/"

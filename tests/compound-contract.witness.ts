@@ -79,6 +79,9 @@ const reference = checkedAjv().compile({
       oneOf: [{ required: ["left"] }, { required: ["right"] }],
     },
     policy: { type: "string", not: { const: "blocked" } },
+    exclusive_nullable_branches: {
+      oneOf: [{ type: ["string", "null"] }, { type: ["boolean", "null"] }],
+    },
     deep: {
       type: "array", uniqueItems: true,
       items: { anyOf: [{ type: "object" }, { type: "array", items: { type: ["string", "null"] } }] },
@@ -143,6 +146,7 @@ const cases: [string, Record<string, unknown>, boolean][] = [
   ["relative reference is not a URI", { url: "/path" }, false],
   ["URI rejects spaces", { url: "https://example.test/a b" }, false],
   ["offset and fraction accepted", { observed_at: "2026-12-03T18:00:00.123+05:30" }, true],
+  ["pinned AJV date-time accepts the out-of-range leap-second local hour", { observed_at: "2026-12-03T24:59:60+01:00" }, true],
   ["missing offset rejected", { observed_at: "2026-12-03T18:00:00" }, false],
   ["non-leap-year date rejected", { observed_at: "2026-02-29T18:00:00Z" }, false],
   ["duplicate primitive string", { fingerprints: ["item", "item"] }, false],
@@ -157,6 +161,9 @@ const cases: [string, Record<string, unknown>, boolean][] = [
   ["exclusive predicate rejects two fields", { guard: { left: "one", right: "two" } }, false],
   ["schema predicate rejects forbidden literal", { policy: "blocked" }, false],
   ["schema predicate accepts the other string", { policy: "open" }, true],
+  ["exclusive nullable branches accept strings", { exclusive_nullable_branches: "label" }, true],
+  ["exclusive nullable branches accept booleans", { exclusive_nullable_branches: false }, true],
+  ["exclusive nullable branches reject null in both alternatives", { exclusive_nullable_branches: null }, false],
   ["nested object key order is irrelevant", { deep: [{ checked: { a: 1, b: 2 } }, { checked: { b: 2, a: 1 } }] }, false],
   ["array element order is significant", { deep: [["a", null], [null, "a"]] }, true],
   ["a shape-discarded property stays in accepted input", { deep: [JSON.parse('{"__proto__": {"flag": 1}}')] }, true],

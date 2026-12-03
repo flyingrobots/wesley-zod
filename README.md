@@ -32,6 +32,8 @@ Use `emit_contract_document_zod` to supply local non-recursive definitions and a
 
 The compound and structured witnesses cover the primitive and compound inventory from the nine published Footprint formats. Footprint owns end-to-end generation and parity for each complete payload.
 
+The emitter checks each distinct branch in a conjunction against the original input. References shared through nested conjunctions reuse a single check. Exact-one alternatives evaluate their matching branches separately.
+
 | Format | Representative exercises |
 | --- | --- |
 | Blast radius | Required and optional triggers, Boolean literal predicates, conjunction and negation |
