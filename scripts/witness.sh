@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$repo"
-cargo build --locked --bin wesley-zod --example reference --example normalized_contract
+cargo build --locked --bin wesley-zod --example reference --example normalized_contract --example contract_values
 case_dir=$(mktemp -d "$repo/target/wesley-zod-witness.XXXXXX")
 generator="$repo/target/debug/wesley-zod"
 reference="$repo/target/debug/examples/reference"
@@ -34,6 +34,33 @@ bun "$case_dir/model.witness.ts"
 cp tests/normalized-contract.witness.ts "$case_dir/"
 check "$case_dir/normalized-contract.witness.ts"
 bun "$case_dir/normalized-contract.witness.ts"
+"$repo/target/debug/examples/contract_values" > "$case_dir/contract-values.zod.ts"
+"$repo/target/debug/examples/contract_values" > "$case_dir/contract-values-repeat.zod.ts"
+cmp "$case_dir/contract-values.zod.ts" "$case_dir/contract-values-repeat.zod.ts"
+"$repo/target/debug/examples/contract_values" controls > "$case_dir/contract-controls.zod.ts"
+"$repo/target/debug/examples/contract_values" array > "$case_dir/contract-array.zod.ts"
+cp tests/contract-values.witness.ts tests/fixtures/footprint-configuration-names.*.json "$case_dir/"
+check "$case_dir/contract-values.witness.ts"
+bun "$case_dir/contract-values.witness.ts"
+
+expect_invalid_pattern() {
+  if "$repo/target/debug/examples/contract_values" pattern "$1" "$2" \
+      > "$case_dir/invalid-pattern.ts" 2> "$case_dir/invalid-pattern.log"; then
+    echo "Accepted invalid ECMAScript constructor arguments" >&2
+    exit 1
+  fi
+  test ! -s "$case_dir/invalid-pattern.ts"
+  grep -qF 'Invalid ECMAScript text pattern' "$case_dir/invalid-pattern.log"
+}
+expect_invalid_pattern '[' 'u'
+expect_invalid_pattern 'abc' 'gg'
+expect_invalid_pattern '\A' 'u'
+for pattern in '' '/' $'\n' '\p{Letter}'; do
+  "$repo/target/debug/examples/contract_values" pattern "$pattern" 'u' > "$case_dir/constructor-pattern.ts"
+  bun "$case_dir/constructor-pattern.ts"
+done
+"$repo/target/debug/examples/contract_values" pattern 'x{9007199254740992}' '' > "$case_dir/constructor-pattern.ts"
+bun "$case_dir/constructor-pattern.ts"
 
 mkdir -- "$case_dir/mutation"
 cp "$case_dir/model.zod.ts" "$case_dir/mutation/"

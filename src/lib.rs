@@ -19,7 +19,8 @@ use wesley_ir::{Field, TypeDefinition, TypeKind, TypeReference, WesleyIR};
 use crate::syntax::Syntax;
 
 pub use contract::{
-    ContractField, ContractSchema, FieldPresence, ObjectClosure, Pattern, emit_contract_zod,
+    ContractField, ContractLiteral, ContractSchema, FieldPresence, LengthBounds, NumberBounds,
+    NumberKind, ObjectClosure, Pattern, ValidatedPattern, emit_contract_zod,
 };
 
 /// Why a schema could not be emitted.

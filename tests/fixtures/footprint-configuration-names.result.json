@@ -1,0 +1,49 @@
+{
+  "event": "result",
+  "t": 1796324545945,
+  "seq": 11,
+  "run": "01M8YMJMW5MSYJQSHYG9YSFW97",
+  "range": "HEAD^..HEAD",
+  "base_commit": "90c85781c478c223ec09a6a560a1610b809e46d6",
+  "head_commit": "d393c6340f6723d085ae8e6cd9a62e5d6b3a3375",
+  "names": [
+    {
+      "name": "FOOTPRINT_SAMPLE",
+      "kind": "environment",
+      "reads": [
+        {
+          "path": "src/old.ts",
+          "line": 2
+        }
+      ],
+      "novelty": "new",
+      "mentions": {
+        "status": "available",
+        "files": [
+          "README.md"
+        ]
+      }
+    },
+    {
+      "name": "FOOTPRINT_ADDITIONAL",
+      "kind": "environment",
+      "reads": [
+        {
+          "path": "src/old.ts",
+          "line": 3
+        }
+      ],
+      "novelty": "new",
+      "mentions": {
+        "status": "available",
+        "files": []
+      }
+    }
+  ],
+  "limitations": [],
+  "digest": "7528903fc27d6ea1f320ef79d7b5766ccd618222017ec6ea8b4fd4df9e594b2f",
+  "_schema": {
+    "id": "footprint.configuration_names",
+    "version": "1.0.0"
+  }
+}

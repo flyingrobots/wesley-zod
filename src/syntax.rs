@@ -1,3 +1,5 @@
+mod contract_values;
+
 use oxc_allocator::{Allocator, ArenaVec};
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, BindingIdentifier, BindingPattern, Declaration,
