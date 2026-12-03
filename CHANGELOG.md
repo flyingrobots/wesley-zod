@@ -6,5 +6,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- Emit deterministically printed Zod 4 schemas from the published Wesley L1 IR, with strict type checks against Wesley’s TypeScript target and a pinned School playback (flyingrobots/wesley-zod#1).
+
 - The status of this target against Parley's plan: nothing is required from it, and it will build on wesley-typescript's swc syntax crate.
 - The repository, its license, and the rules for how the target generates code (flyingrobots/parley#116, flyingrobots/wesley#882).

@@ -1,0 +1,49 @@
+scalar Payload
+scalar eval
+scalar globalThis
+
+interface Item {
+  label: String!
+}
+
+type Box implements Item {
+  label: String!
+  payload: Payload!
+  matrix: [[Int]!]!
+  opaqueMatrix: [[Payload!]!]!
+  nullable: Payload
+}
+
+type Chain {
+  id: ID!
+  rest: ChainLink
+}
+
+type ChainLink {
+  next: Chain!
+  tag: eval!
+}
+
+union Unkeyed = Box | Chain
+
+input Search {
+  text: String
+  filters: [[String!]!]
+}
+
+enum FirstTag { first }
+enum SecondTag { second }
+
+type FirstMember {
+  kind: FirstTag!
+  constructor: Payload!
+}
+type SecondMember {
+  kind: SecondTag!
+}
+
+union OwnFields = FirstMember | SecondMember
+
+type Query {
+  box: Box!
+}
