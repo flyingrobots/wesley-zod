@@ -59,7 +59,9 @@ fn schema_refs<'a>(schema: &ContractSchema<'a>, guarded: bool, refs: &mut BTreeM
                 .and_modify(|all_guarded| *all_guarded &= guarded)
                 .or_insert(guarded);
         }
-        ContractSchema::Nullable(inner) => schema_refs(inner, guarded, refs),
+        ContractSchema::Nullable(inner) | ContractSchema::Described { shape: inner, .. } => {
+            schema_refs(inner, guarded, refs);
+        }
         ContractSchema::Array { element, .. } | ContractSchema::UniqueArray { element, .. } => {
             schema_refs(element, true, refs);
         }
@@ -70,7 +72,8 @@ fn schema_refs<'a>(schema: &ContractSchema<'a>, guarded: bool, refs: &mut BTreeM
         }
         ContractSchema::AnyOf(items)
         | ContractSchema::OneOf(items)
-        | ContractSchema::AllOf(items) => {
+        | ContractSchema::AllOf(items)
+        | ContractSchema::Discriminated { members: items, .. } => {
             for item in *items {
                 schema_refs(item, guarded, refs);
             }
@@ -152,6 +155,7 @@ pub(super) fn is_unrestricted(
 ) -> bool {
     match schema {
         ContractSchema::Unknown => true,
+        ContractSchema::Described { shape, .. } => is_unrestricted(shape, known),
         ContractSchema::Reference(name) => known.get(name).is_some_and(|facts| facts.unrestricted),
         _ => false,
     }
@@ -163,6 +167,7 @@ pub(super) fn accepts_null(
 ) -> bool {
     match schema {
         ContractSchema::Unknown | ContractSchema::Nullable(_) => true,
+        ContractSchema::Described { shape, .. } => accepts_null(shape, known),
         ContractSchema::Reference(name) => known.get(name).is_some_and(|facts| facts.accepts_null),
         ContractSchema::AnyOf(items) => items.iter().any(|item| accepts_null(item, known)),
         ContractSchema::OneOf(items) => {
