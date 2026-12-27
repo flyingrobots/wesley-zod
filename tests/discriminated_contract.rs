@@ -38,13 +38,11 @@ fn refusal(members: &[Shape<'_>]) -> String {
 }
 
 #[test]
-#[ignore = "flyingrobots/wesley-zod#17 is not implemented"]
 fn a_union_without_members_is_refused() {
     assert_eq!(refusal(&[]), "Empty contract discriminated union");
 }
 
 #[test]
-#[ignore = "flyingrobots/wesley-zod#17 is not implemented"]
 fn a_member_that_is_no_object_is_refused() {
     for member in [Shape::String, Shape::Reference("Circle")] {
         assert_eq!(
@@ -55,7 +53,6 @@ fn a_member_that_is_no_object_is_refused() {
 }
 
 #[test]
-#[ignore = "flyingrobots/wesley-zod#17 is not implemented"]
 fn a_member_without_a_required_literal_is_refused() {
     let optional = ContractField {
         presence: FieldPresence::Optional,
@@ -79,7 +76,6 @@ fn a_member_without_a_required_literal_is_refused() {
 }
 
 #[test]
-#[ignore = "flyingrobots/wesley-zod#17 is not implemented"]
 fn a_repeated_literal_is_refused() {
     let described = Shape::Described {
         shape: &CIRCLE,
@@ -92,7 +88,6 @@ fn a_repeated_literal_is_refused() {
 }
 
 #[test]
-#[ignore = "flyingrobots/wesley-zod#17 is not implemented"]
 fn a_description_cannot_hide_a_nullable_field() {
     let fields = [field(
         "label",
@@ -111,7 +106,6 @@ fn a_description_cannot_hide_a_nullable_field() {
 }
 
 #[test]
-#[ignore = "flyingrobots/wesley-zod#17 is not implemented"]
 fn a_reference_inside_a_member_is_resolved() {
     let fields = [
         field("kind", literal("group")),
@@ -145,4 +139,17 @@ fn a_reference_inside_a_member_is_resolved() {
             .contains("Recursive contract requires a type module")),
         "{recursive:?}"
     );
+}
+
+#[test]
+fn a_description_keeps_an_unrestricted_field_usable() {
+    let fields = [field(
+        "payload",
+        Shape::Described {
+            shape: &Shape::Unknown,
+            text: "Anything but null",
+        },
+    )];
+    let result = emit_contract_zod("Model", &closed(&fields));
+    assert!(result.is_ok(), "{result:?}");
 }

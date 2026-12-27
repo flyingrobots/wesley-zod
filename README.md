@@ -34,6 +34,8 @@ The compound and structured witnesses cover the primitive and compound inventory
 
 The emitter checks each distinct branch in a conjunction against the original input. References shared through nested conjunctions reuse a single check. Exact-one alternatives evaluate their matching branches separately.
 
+A failure inside `AnyOf`, `OneOf` or any other compound rule is reported as one issue at the root. Use `Discriminated` where every alternative is an object that requires a distinct literal in the same field. Zod then reports the path and the limit that failed, and `z.toJSONSchema` can convert the contract. `Described` adds text to any schema, which Zod carries into the JSON Schema. The [discriminated example](examples/discriminated_contract.rs) shows both. A root that also uses a compound rule or a named reference still reports a single issue.
+
 Use `emit_contract_document_zod_with_types` to emit recursive named definitions. Pass a TypeScript module that exports the names in each recursive component. The emitter declares lazy validators and checks their bodies against those exported types. Every cycle must consume an object field or array element. The [recursive example](examples/recursive_contract.rs) validates finite nested JSON and checks its inferred type against a separate module.
 
 | Format | Representative exercises |

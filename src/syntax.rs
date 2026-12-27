@@ -220,6 +220,10 @@ impl<'a> Syntax<'a> {
         Statement::new_export_named_declaration(SPAN, self.collect([alias]), kind, &self.ast)
     }
 
+    pub(crate) fn described(&self, schema: Expression<'a>, text: &str) -> Expression<'a> {
+        self.call(schema, "describe", [self.string(text)])
+    }
+
     pub(crate) fn own_object(&self, schema: Expression<'a>) -> Expression<'a> {
         self.zod("preprocess", [self.identifier("$ownFields"), schema])
     }

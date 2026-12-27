@@ -100,7 +100,7 @@ pub enum NumberKind {
 }
 
 /// A JSON scalar literal.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ContractLiteral<'a> {
     /// An exact string value.
     String(&'a str),
@@ -539,8 +539,9 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
             }
             ContractSchema::AnyOf(items) => self.combination("union", items),
             ContractSchema::OneOf(items) => self.combination("xor", items),
-            ContractSchema::Discriminated { .. } | ContractSchema::Described { .. } => {
-                Err(invalid("not implemented".to_owned()))
+            ContractSchema::Discriminated { key, members } => self.discriminated(key, members),
+            ContractSchema::Described { shape, text } => {
+                Ok(syntax.described(self.expression(shape)?, text))
             }
             ContractSchema::AllOf(items) => self.conjunction(items),
             ContractSchema::Constrained { shape, predicate } => {
@@ -560,11 +561,14 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
                 Ok(syntax.identifier(&self.reference(name)?))
             }
             ContractSchema::Nullable(inner) => Ok(nullable(syntax, self.expression(inner)?, true)),
-            ContractSchema::Object { fields, closure } => self.object(fields, *closure),
+            ContractSchema::Object { fields, closure } => {
+                Ok(syntax.own_object(self.record(fields, *closure)?))
+            }
         }
     }
 
-    fn object(
+    /// The Zod object itself. A discriminated union needs it without the view of its own fields.
+    fn record(
         &mut self,
         fields: &[ContractField<'contract>],
         closure: ObjectClosure,
@@ -610,7 +614,52 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
             ObjectClosure::Open => "looseObject",
             ObjectClosure::Closed => "strictObject",
         };
-        Ok(syntax.own_object(syntax.zod(method, [syntax.object(properties)])))
+        Ok(syntax.zod(method, [syntax.object(properties)]))
+    }
+
+    fn discriminated(
+        &mut self,
+        key: &str,
+        members: &[ContractSchema<'contract>],
+    ) -> Result<Expression<'ast>, EmitError> {
+        if members.is_empty() {
+            return Err(invalid("Empty contract discriminated union".to_owned()));
+        }
+        let syntax = self.syntax;
+        let mut literals = Vec::new();
+        let mut records = Vec::new();
+        for member in members {
+            let (shape, text) = match member {
+                ContractSchema::Described { shape, text } => (*shape, Some(*text)),
+                shape => (shape, None),
+            };
+            let ContractSchema::Object { fields, closure } = shape else {
+                return Err(invalid(format!(
+                    "A member of the union on {key:?} is not an object"
+                )));
+            };
+            let literal = required_literal(fields, key).ok_or_else(|| {
+                invalid(format!(
+                    "A member of the union on {key:?} does not require a literal there"
+                ))
+            })?;
+            if literals.contains(&literal) {
+                return Err(invalid(format!(
+                    "Two members of the union on {key:?} have the same literal"
+                )));
+            }
+            literals.push(literal);
+            let record = self.record(fields, *closure)?;
+            records.push(match text {
+                Some(text) => syntax.described(record, text),
+                None => record,
+            });
+        }
+        let union = syntax.zod(
+            "discriminatedUnion",
+            [syntax.string(key), syntax.array(records)],
+        );
+        Ok(syntax.own_object(union))
     }
 
     fn combination(
@@ -770,6 +819,21 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
                 self.checked(schema)?,
             )),
         }
+    }
+}
+
+/// The literal that a value must hold in this field, if the field has one.
+fn required_literal<'a>(fields: &[ContractField<'a>], key: &str) -> Option<ContractLiteral<'a>> {
+    let field = fields.iter().find(|field| {
+        field.name == key && field.presence == FieldPresence::Required && !field.nullable
+    })?;
+    match &field.schema {
+        ContractSchema::Literal(literal)
+        | ContractSchema::Described {
+            shape: ContractSchema::Literal(literal),
+            ..
+        } => Some(*literal),
+        _ => None,
     }
 }
 

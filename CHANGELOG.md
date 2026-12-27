@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- Emit discriminated unions and descriptions in normalized contracts. They keep Zod's issue paths and convert to JSON Schema. A consumer that matches every `ContractSchema` variant needs two more arms (flyingrobots/wesley-zod#17).
+
 - Emit unrestricted values in normalized contracts while preserving the containing
   object's field presence, nullability, and closure (flyingrobots/wesley-zod#12).
 
