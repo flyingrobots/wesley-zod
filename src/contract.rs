@@ -222,6 +222,22 @@ pub enum ContractSchema<'a> {
     },
     /// At least one of these value schemas must accept the input.
     AnyOf(&'a [Self]),
+    /// One of these objects, selected by the literal in a field that all of them require.
+    ///
+    /// Zod reports a failure inside the selected member with its own path and message.
+    Discriminated {
+        /// The required field that holds a distinct literal in each member.
+        key: &'a str,
+        /// The objects, each of which can be wrapped in [`Self::Described`].
+        members: &'a [Self],
+    },
+    /// The inner schema with text for its readers, which Zod carries into JSON Schema.
+    Described {
+        /// The schema that checks the value.
+        shape: &'a Self,
+        /// What the value means.
+        text: &'a str,
+    },
     /// Exactly one of these value schemas must accept the input.
     OneOf(&'a [Self]),
     /// All of these value schemas must accept the input.
@@ -523,6 +539,9 @@ impl<'ast, 'syntax, 'contract> ContractEmitter<'ast, 'syntax, 'contract> {
             }
             ContractSchema::AnyOf(items) => self.combination("union", items),
             ContractSchema::OneOf(items) => self.combination("xor", items),
+            ContractSchema::Discriminated { .. } | ContractSchema::Described { .. } => {
+                Err(invalid("not implemented".to_owned()))
+            }
             ContractSchema::AllOf(items) => self.conjunction(items),
             ContractSchema::Constrained { shape, predicate } => {
                 self.support.insert(RuntimeSupport::Preserve);
